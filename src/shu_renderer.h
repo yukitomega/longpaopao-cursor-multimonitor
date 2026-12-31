@@ -1550,9 +1550,9 @@ private:
         F8 v1x = px - F8(bx), v1y = py - F8(by);
         F8 v2x = px - F8(cx), v2y = py - F8(cy);
 
-        F8 t0 = clamp8((v0x * F8(e0x) + v0y * F8(e0y)) * F8(inv0), 0.0f, 1.0f);
-        F8 t1 = clamp8((v1x * F8(e1x) + v1y * F8(e1y)) * F8(inv1), 0.0f, 1.0f);
-        F8 t2 = clamp8((v2x * F8(e2x) + v2y * F8(e2y)) * F8(inv2), 0.0f, 1.0f);
+        F8 t0 = min8(max8((v0x * F8(e0x) + v0y * F8(e0y)) * F8(inv0), F8(0.0f)), F8(1.0f));
+        F8 t1 = min8(max8((v1x * F8(e1x) + v1y * F8(e1y)) * F8(inv1), F8(0.0f)), F8(1.0f));
+        F8 t2 = min8(max8((v2x * F8(e2x) + v2y * F8(e2y)) * F8(inv2), F8(0.0f)), F8(1.0f));
 
         F8 p0x = v0x - F8(e0x) * t0, p0y = v0y - F8(e0y) * t0;
         F8 p1x = v1x - F8(e1x) * t1, p1y = v1y - F8(e1y) * t1;
