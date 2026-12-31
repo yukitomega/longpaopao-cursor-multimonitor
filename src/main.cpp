@@ -642,6 +642,7 @@ void showTrayMenu(AppState& app) {
     AppendMenuW(hMenu, MF_STRING | (app.cfg.hideInCapture ? MF_CHECKED : 0), CMD_HIDE_CAPTURE, L"截图/录屏时隐身");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"作者：Bilibili@Enys型量产机器人10021号");
+    AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"二创作者：YUKITO");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, CMD_PAUSE, app.cfg.paused ? L"恢复龙泡泡" : L"暂停龙泡泡");
     AppendMenuW(hMenu, MF_STRING, CMD_EXIT,  L"退出");

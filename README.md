@@ -1,12 +1,37 @@
-# 龙泡泡桌面指针 · LongPaopao Cursor
+# 龙泡泡桌面指针 · 多屏二创版（YUKITO）
+
+> **本项目为开源项目 [leaf0329/longpaopao-cursor](https://github.com/leaf0329/longpaopao-cursor) 的二创修改版本**
+> * **原作者**：Bilibili@Enys型量产机器人10021号
+> * **二创作者**：YUKITO
+> * **说明**：在保留原版全部纯原生轻量化、双角色 3D 渲染与低占用特性的基础上，内置了**多显示器检测与按屏幕多选显示**功能。
+
+## 二创新增功能
+
+* **自动检测全部显示器（支持 1～32 屏）**
+  * 启动时及显示器热插拔、分辨率变更时自动重新枚举所有屏幕。
+  * 按实际排列顺序从左到右、从上到下编号（自动标注 `左 / 中 / 右`、分辨率与 `主屏`）。
+* **右键托盘菜单内置屏幕控制**
+  * **全部显示（默认）**：在所有连接的显示器上正常跟随显示。
+  * **部分显示（二级菜单可多选）**：单独勾选想要显示的屏幕（例如仅勾选第 2、3 个显示器，第 1 个显示器常态隐藏）；菜单底部附带 **`勾选全部屏幕`** / **`清空全部勾选`**，标题实时显示 `当前 X/N`。
+* **配置自动记忆与低占用切换**
+  * 屏幕选择规则按显示器设备名保存在同目录 `preferences.ini`（`DisplayAllMonitors` 与 `EnabledMonitors`），重启后自动生效。
+  * 鼠标移出允许屏幕后自动隐藏窗口并降低空转开销；重新进入允许屏幕时直接贴合光标位置出现，无跨屏飞入延迟。
+* **新增作者署名**：系统托盘右键菜单同步显示 `原作者` 与 `二创作者：YUKITO`。
+* **支持 GitHub Actions 云端自动编译**：内置 `.github/workflows/build.yml`，推送代码即可自动生成并下载 `ShuBeanCursorDesktop.exe`。
+
+---
+
+## 原版项目说明
+
+### 龙泡泡桌面指针 · LongPaopao Cursor
 
 一款极低占用的 **Windows 纯原生 C++20 桌面龙泡泡鼠标伴侣**——零 `.NET`、零 `WebView2`、零 GPU 渲染上下文（不创建任何 D3D/Vulkan/OpenGL 上下文），单文件仅 **~348 KB**，双击即用。
 
 现已支持 **黍泡泡（Shu Bean）** 与 **年泡泡（Nian Bean）** 双角色右键一键热切换，使用纯 CPU AVX2 8 路 SIMD 真 3D 解析 SDF（有向距离场）实时渲染，兼具圆润立体手感、平滑解析抗锯齿、角色差异化动画特效与高刷游戏兼容性。
 
-![黍泡泡全角度与 Q 版动作预览](docs/preview.png)
 
-![年泡泡全角度与 Q 版动作预览](docs/preview_nian.png)
+
+
 
 ---
 
@@ -38,7 +63,7 @@
 
 * **系统与硬件要求**：Windows 10（1803 及以上）或 Windows 11 **x64**，需支持 **AVX2** 指令集的处理器（2013 年后的主流 Intel/AMD 处理器均已支持）。
 
-1. 前往 [Releases](https://github.com/leaf0329/longpaopao-cursor/releases) 下载 `ShuBeanCursorDesktop.exe`。
+1. 前往 [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fleaf0329%2Flongpaopao-cursor%2Freleases) 下载 `ShuBeanCursorDesktop.exe`。
 2. 直接双击运行，系统托盘会出现当前龙泡泡迷你图标：
    * **双击托盘图标**：暂停 / 恢复龙泡泡；
    * **右键托盘图标**：切换形象（**黍泡泡 / 年泡泡**）、调整尺寸、速度、帧率、选字半透明百分比、演示动作或退出；
@@ -89,5 +114,5 @@ cmake --build build --config Release
 
 ## 致谢与声明
 
-* 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
-* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》岁家龙泡泡（黍泡泡、年泡泡等）相关设定，相关角色版权归原版权方所有；代码部分采用 [MIT License](LICENSE) 开源。
+* 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan\_builds](https://www.google.com/search?q=https%3A%2F%2Fx.com%2Fbitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
+* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》岁家龙泡泡（黍泡泡、年泡泡等）相关设定，相关角色版权归原版权方所有；代码部分采用 [MIT License](https://www.google.com/search?q=LICENSE) 开源。
