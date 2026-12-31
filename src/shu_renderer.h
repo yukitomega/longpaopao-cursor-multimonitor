@@ -247,6 +247,8 @@ public:
     static constexpr Color3 COL_TT_EAR_DARK    = Color3::fromHex(0x323D3E);
     static constexpr Color3 COL_TT_EAR_LIT     = Color3::fromHex(0x495658);
     static constexpr Color3 COL_TT_EAR_SHAD    = Color3::fromHex(0x202728);
+    static constexpr Color3 COL_TT_EAR_INNER   = Color3::fromHex(0x6E7275);
+    static constexpr Color3 COL_TT_EAR_CREASE  = Color3::fromHex(0x4F5459);
     static constexpr Color3 COL_TT_TAG_PINK    = Color3::fromHex(0xE82E7A);
     static constexpr Color3 COL_TT_TAG_LIT     = Color3::fromHex(0xFF5A9A);
     static constexpr Color3 COL_TT_TAG_SHAD    = Color3::fromHex(0xB51A59);
@@ -905,6 +907,7 @@ private:
     float scaleComp_ = 1.0f;
     float longAmt_ = 0.0f;
     float hornForkK_ = 0.068f;
+    Vec3 ttTop_{0.0f, 0.0f, 0.0f};
     int   numSpikes_ = 3;
 
     Vec3 pHead_{}, pMid_{}, pRump_{}, pTailTip_{};
@@ -1106,6 +1109,7 @@ private:
             pRump_ = lerp3(Vec3{0.0f, 0.28f, -0.34f}, Vec3{0.0f, 0.30f, -0.30f}, longAmt_);
             pTailTip_ = lerp3(Vec3{0.0f, 0.22f, -0.44f}, Vec3{0.0f, 0.22f, -0.38f}, longAmt_);
             Vec3 ttTop = ttCenter - Vec3{0.0f, 0.50f, 0.04f};
+            ttTop_ = ttTop;
 
             // Wide, cute fuzzy pointed cat/raccoon ears perched on top-sides of the round sphere
             hornBaseL_ = ttTop + Vec3{ 0.33f, 0.76f,  0.04f};
@@ -1165,7 +1169,7 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = hornBaseR_ + Vec3{-0.18f, -0.02f, 0.14f};
+            nianBeadCenter_ = ttTop + Vec3{-0.52f, 0.80f, 0.09f};
             leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.020f, 0.018f);
         } else if (isNian) {
@@ -1304,8 +1308,8 @@ private:
         partSphCam_[0] = toCam(lerp3(Vec3{0.0f, 0.46f, -0.06f}, Vec3{0.0f, 0.85f, -0.04f}, longAmt_));
         partSphRad_[0] = lerpf(0.98f, 1.34f, longAmt_) * maxScale;
 
-        partSphCam_[1] = toCam(hOff + Vec3{0.0f, 0.96f, 0.30f});
-        partSphRad_[1] = (isNian ? 0.84f : 0.72f) * maxScale;
+        partSphCam_[1] = toCam(isTT ? (ttTop_ + Vec3{0.0f, 0.86f, 0.02f}) : (hOff + Vec3{0.0f, 0.96f, 0.30f}));
+        partSphRad_[1] = (isTT ? 0.82f : (isNian ? 0.84f : 0.72f)) * maxScale;
 
         if (isTT || isNian) {
             partSphCam_[2] = toCam(nianBeadCenter_);
@@ -1532,6 +1536,59 @@ private:
         return d * F8(0.94f);
     }
 
+    static inline F8 sdTri2D8(const F8& px, const F8& py,
+                              float ax, float ay, float bx, float by, float cx, float cy) {
+        const float e0x = bx - ax, e0y = by - ay;
+        const float e1x = cx - bx, e1y = cy - by;
+        const float e2x = ax - cx, e2y = ay - cy;
+        const float inv0 = 1.0f / (e0x * e0x + e0y * e0y);
+        const float inv1 = 1.0f / (e1x * e1x + e1y * e1y);
+        const float inv2 = 1.0f / (e2x * e2x + e2y * e2y);
+        const float s = (e0x * e2y - e0y * e2x) >= 0.0f ? 1.0f : -1.0f;
+
+        F8 v0x = px - F8(ax), v0y = py - F8(ay);
+        F8 v1x = px - F8(bx), v1y = py - F8(by);
+        F8 v2x = px - F8(cx), v2y = py - F8(cy);
+
+        F8 t0 = clamp8((v0x * F8(e0x) + v0y * F8(e0y)) * F8(inv0), 0.0f, 1.0f);
+        F8 t1 = clamp8((v1x * F8(e1x) + v1y * F8(e1y)) * F8(inv1), 0.0f, 1.0f);
+        F8 t2 = clamp8((v2x * F8(e2x) + v2y * F8(e2y)) * F8(inv2), 0.0f, 1.0f);
+
+        F8 p0x = v0x - F8(e0x) * t0, p0y = v0y - F8(e0y) * t0;
+        F8 p1x = v1x - F8(e1x) * t1, p1y = v1y - F8(e1y) * t1;
+        F8 p2x = v2x - F8(e2x) * t2, p2y = v2y - F8(e2y) * t2;
+
+        F8 d = min8(min8(p0x * p0x + p0y * p0y, p1x * p1x + p1y * p1y), p2x * p2x + p2y * p2y);
+        F8 c0 = F8(s) * (v0x * F8(e0y) - v0y * F8(e0x));
+        F8 c1 = F8(s) * (v1x * F8(e1y) - v1y * F8(e1x));
+        F8 c2 = F8(s) * (v2x * F8(e2y) - v2y * F8(e2x));
+        F8 c = min8(min8(c0, c1), c2);
+        F8 dist = sqrt8(d);
+        return sel8(gt8(c, F8(0.0f)), F8(0.0f) - dist, dist);
+    }
+
+    F8 evalTangTangEars8(const V8& q) const {
+        F8 ex = abs8(q.x);
+        F8 ey = q.y - F8(ttTop_.y);
+        F8 ez = q.z - F8(ttTop_.z);
+
+        // Broad rounded plush cat ear silhouette flush on top-outer curve of the sphere
+        F8 dTri = sdTri2D8(ex, ey, 0.14f, 0.87f, 0.56f, 0.60f, 0.44f, 1.08f);
+        F8 ox = (ex - F8(0.45f)) * F8(1.0f / 0.13f);
+        F8 oy = (ey - F8(0.84f)) * F8(1.0f / 0.24f);
+        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.12f);
+        F8 d2D = smin8(dTri, dOuter, 0.06f) - F8(0.025f);
+
+        // Flat plush slab extrusion in Z with subtle backward curve toward outer tip
+        F8 zCurve = F8(0.015f) - (ex - F8(0.32f)) * F8(0.12f) - max8(ey - F8(0.82f), F8(0.0f)) * F8(0.06f);
+        F8 dZ = abs8(ez - zCurve) - F8(0.048f);
+
+        F8 wx = max8(d2D, F8(0.0f));
+        F8 wy = max8(dZ, F8(0.0f));
+        F8 dSlab = sqrt8(wx * wx + wy * wy) + min8(max8(d2D, dZ), F8(0.0f)) - F8(0.026f);
+        return dSlab;
+    }
+
     F8 evalHorn8(const V8& q, const Capsule8* c) const {
         return smin8(smin8(c[0].dist(q), c[1].dist(q), 0.042f), c[2].dist(q), hornForkK_);
     }
@@ -1584,7 +1641,7 @@ private:
         F8 d;
         switch (part) {
             case 0:  d = evalBody8(q); break;
-            case 1:  d = min8(evalHorn8(q, hornCap_[0]), evalHorn8(q, hornCap_[1])); break;
+            case 1:  d = (bean_ == BeanId::TangTang) ? evalTangTangEars8(q) : min8(evalHorn8(q, hornCap_[0]), evalHorn8(q, hornCap_[1])); break;
             case 2:
                 if (bean_ == BeanId::TangTang) {
                     d = sdEllipsoid8(q - nianBeadCenter_, {0.055f, 0.055f, 0.032f});
@@ -2005,15 +2062,15 @@ private:
                     col = lerpColor(col, COL_BLUSH, ba);
                 }
 
-                // Soft off-white oval eyebrows
+                // Soft off-white oval eyebrows above inner-upper corners of each eye
                 {
-                    float browY = 0.46f;
-                    if (pose_.expr == FaceExpr::Happy)  browY = 0.49f;
-                    if (pose_.expr == FaceExpr::Shock)  browY = 0.51f;
-                    if (pose_.expr == FaceExpr::Sleep)  browY = 0.38f;
-                    float bx = std::fabs(fx) - 0.25f;
+                    float browY = 0.43f;
+                    if (pose_.expr == FaceExpr::Happy)  browY = 0.46f;
+                    if (pose_.expr == FaceExpr::Shock)  browY = 0.49f;
+                    if (pose_.expr == FaceExpr::Sleep)  browY = 0.36f;
+                    float bx = std::fabs(fx) - 0.28f;
                     float by = fy - browY;
-                    Vec2 bp{bx / 0.115f, by / 0.072f};
+                    Vec2 bp{bx / 0.112f, by / 0.070f};
                     float dBrow = (length(bp) - 1.0f) * 0.088f;
                     float fillA = (1.0f - smoothstep(-aa, aa, dBrow)) * faceFade;
                     col = lerpColor(col, COL_TT_BROW, fillA);
@@ -2021,18 +2078,18 @@ private:
 
                 // Viewer's RIGHT eye (+X): rounded-square dark eyepatch with bold white crossed alpha loop
                 {
-                    float px = fx - 0.41f;
+                    float px = fx - 0.48f;
                     float py = fy - 0.04f;
-                    float qx = std::fabs(px) - 0.17f;
-                    float qy = std::fabs(py) - 0.15f;
-                    float dPatch = length(Vec2{std::max(qx, 0.0f), std::max(qy, 0.0f)}) + std::min(std::max(qx, qy), 0.0f) - 0.11f;
+                    float qx = std::fabs(px) - 0.14f;
+                    float qy = std::fabs(py) - 0.145f;
+                    float dPatch = length(Vec2{std::max(qx, 0.0f), std::max(qy, 0.0f)}) + std::min(std::max(qx, qy), 0.0f) - 0.095f;
                     float patchA = (1.0f - smoothstep(-aa, aa, dPatch)) * faceFade;
                     if (patchA > 0.005f) {
                         col = lerpColor(col, COL_TT_PATCH_BG, patchA);
-                        float dLoop1 = length(Vec2{(px + 0.05f) / 0.16f, py / 0.105f}) - 1.0f;
-                        float dLine1 = std::fabs(dLoop1) * 0.11f - 0.022f;
-                        float dTail1 = sdSeg2D({px, py}, {0.06f, 0.02f}, {0.23f, 0.15f}) - 0.022f;
-                        float dTail2 = sdSeg2D({px, py}, {0.06f, -0.02f}, {0.24f, -0.14f}) - 0.022f;
+                        float dLoop1 = length(Vec2{(px + 0.045f) / 0.135f, py / 0.095f}) - 1.0f;
+                        float dLine1 = std::fabs(dLoop1) * 0.10f - 0.020f;
+                        float dTail1 = sdSeg2D({px, py}, {0.05f, 0.02f}, {0.20f, 0.13f}) - 0.020f;
+                        float dTail2 = sdSeg2D({px, py}, {0.05f, -0.02f}, {0.21f, -0.12f}) - 0.020f;
                         float dRibbon = std::min({dLine1, dTail1, dTail2});
                         float ribA = (1.0f - smoothstep(-aa, aa, dRibbon)) * patchA;
                         col = lerpColor(col, COL_TT_BIB_WHITE, ribA);
@@ -2041,14 +2098,14 @@ private:
 
                 // Viewer's LEFT eye (-X): big tall oval periwinkle/ice-blue eye with white lower crescent & plum outline
                 {
-                    float ex = fx - (-0.37f);
+                    float ex = fx - (-0.46f);
                     float ey = fy - 0.03f;
                     switch (pose_.expr) {
                         case FaceExpr::Default: {
                             float open01 = clampf(pose_.eyeOpen, 0.0f, 1.0f);
                             if (open01 > 0.12f) {
-                                float ry = lerpf(0.05f, 0.29f, open01);
-                                float dOuter = (length(Vec2{ex / 0.205f, ey / ry}) - 1.0f) * 0.20f;
+                                float ry = lerpf(0.05f, 0.285f, open01);
+                                float dOuter = (length(Vec2{ex / 0.195f, ey / ry}) - 1.0f) * 0.195f;
                                 float eyeA = (1.0f - smoothstep(-aa, aa, dOuter)) * faceFade;
                                 float dIris = (length(Vec2{(ex - 0.02f) / 0.155f, (ey - 0.03f) / (ry * 0.78f)}) - 1.0f) * 0.15f;
                                 float irisA = (1.0f - smoothstep(-aa, aa, dIris)) * eyeA;
@@ -2102,7 +2159,7 @@ private:
                         float belowLip = 1.0f - smoothstep(-0.02f - aa, -0.02f + aa, fy);
                         col = lerpColor(col, COL_TONGUE, (1.0f - smoothstep(-aa, aa, dTongue * 0.10f)) * belowLip * faceFade);
                     }
-                    float dW = sdArc2D({ax, fy}, {0.072f, 0.065f}, 0.072f, -0.92f * PI, -0.10f * PI) - 0.020f;
+                    float dW = sdArc2D({ax, fy}, {0.056f, 0.052f}, 0.056f, -0.92f * PI, -0.10f * PI) - 0.018f;
                     col = lerpColor(col, COL_INK_DARK, (1.0f - smoothstep(-aa, aa, dW)) * faceFade);
                 }
             }
@@ -2434,10 +2491,24 @@ private:
             }
             case MAT_HORN: {
                 if (isTT) {
-                    float t = smoothstep(0.05f, 0.55f, clampf(h.aux, 0.0f, 1.0f));
-                    base = lerpColor(COL_TT_BODY_BASE, COL_TT_EAR_DARK, t);
-                    lit  = lerpColor(COL_TT_BODY_LIT,  COL_TT_EAR_LIT,  t);
-                    shad = lerpColor(COL_TT_BODY_SHAD, COL_TT_EAR_SHAD, t);
+                    Vec3 qEar{h.posLocal.x * invStXZ_, h.posLocal.y * invSqY_, h.posLocal.z * invStXZ_};
+                    float ex = std::fabs(qEar.x);
+                    float ey = qEar.y - ttTop_.y;
+                    float frontFace = smoothstep(-0.08f, 0.25f, h.normalLoc.z);
+                    // Medial-top diagonal seam separating dark fluffy wedge from smooth medium-grey inner ear dish
+                    float seamX = 0.34f + (ey - 0.72f) * 0.24f;
+                    float inDishMedial = smoothstep(seamX - 0.028f, seamX + 0.028f, ex);
+                    // Keep thin dark fluffy rim along outer curved ear edge
+                    float outerEdge = 0.555f - std::max(0.0f, ey - 0.80f) * 0.36f;
+                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.036f, outerEdge + 0.015f, ex);
+                    float insideTopRim   = 1.0f - smoothstep(1.035f, 1.085f, ey);
+                    float dishMask = frontFace * inDishMedial * insideOuterRim * insideTopRim;
+                    // Subtle dark plush crease just beside the inner fur wedge for real 3D ear hollow depth
+                    float creaseBand = (1.0f - smoothstep(0.0f, 0.070f, std::fabs(ex - (seamX + 0.030f)))) * dishMask;
+                    Color3 dishCol = lerpColor(COL_TT_EAR_INNER, COL_TT_EAR_CREASE, creaseBand * 0.85f);
+                    base = lerpColor(COL_TT_EAR_DARK, dishCol, dishMask);
+                    lit  = lerpColor(COL_TT_EAR_LIT,  COL_TT_BODY_BASE, dishMask * 0.75f);
+                    shad = lerpColor(COL_TT_EAR_SHAD, COL_TT_EAR_CREASE, dishMask);
                 } else if (isNian) {
                     // Canonical cinnabar-red horns with a subtle warm fiery highlight toward the tips
                     float tipGlow = smoothstep(0.55f, 0.95f, clampf(h.aux, 0.0f, 1.0f)) * 0.25f;
