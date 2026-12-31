@@ -1106,8 +1106,8 @@ private:
             Vec3 ttCenter = lerp3(Vec3{0.0f, 0.54f, 0.03f}, Vec3{0.0f, 0.80f, 0.03f}, longAmt_);
             pHead_ = ttCenter;
             pMid_  = ttCenter;
-            pRump_ = lerp3(Vec3{0.0f, 0.29f, -0.40f}, Vec3{0.0f, 0.31f, -0.36f}, longAmt_);
-            pTailTip_ = lerp3(Vec3{0.0f, 0.23f, -0.50f}, Vec3{0.0f, 0.23f, -0.44f}, longAmt_);
+            pRump_ = lerp3(Vec3{0.0f, 0.26f, -0.38f}, Vec3{0.0f, 0.28f, -0.34f}, longAmt_);
+            pTailTip_ = lerp3(Vec3{0.0f, 0.23f, -0.50f}, Vec3{0.0f, 0.24f, -0.46f}, longAmt_);
             Vec3 ttTop = ttCenter - Vec3{0.0f, 0.54f, 0.03f};
             ttTop_ = ttTop;
 
@@ -1257,9 +1257,10 @@ private:
         setHorn(hornCap_[0], hornBaseL_, hornMidL_, hornTipL_, hornFwdL_);
         setHorn(hornCap_[1], hornBaseR_, hornMidR_, hornTipR_, hornFwdR_);
         if (isTT) {
-            tailCap_[0] = Capsule8({0.0f, 0.01f, -0.02f}, {0.0f, -0.05f, -0.20f}, 0.112f, 0.126f);
-            tailCap_[1] = Capsule8({0.0f, -0.05f, -0.20f}, {0.0f, -0.09f, -0.38f}, 0.126f, 0.108f);
-            tailCap_[2] = Capsule8({0.0f, -0.09f, -0.38f}, {0.0f, -0.10f, -0.44f}, 0.108f, 0.078f);
+            // Straight, crisp fluffy raccoon tail (collinear segments, no kink/bend!)
+            tailCap_[0] = Capsule8({0.0f,  0.00f,  0.00f}, {0.0f, -0.015f, -0.18f}, 0.112f, 0.122f);
+            tailCap_[1] = Capsule8({0.0f, -0.015f, -0.18f}, {0.0f, -0.030f, -0.36f}, 0.122f, 0.108f);
+            tailCap_[2] = Capsule8({0.0f, -0.030f, -0.36f}, {0.0f, -0.040f, -0.46f}, 0.108f, 0.082f);
         } else if (isNian) {
             // Twin up-back sweeping crimson flame peaks (no crab-claw inward hook!)
             tailCap_[0] = Capsule8({0.0f, 0.05f, -0.13f}, {0.0f, 0.16f, -0.30f}, 0.140f, 0.100f);
@@ -1578,17 +1579,18 @@ private:
         F8 ex = F8(0.36f) + rx * F8(cy) + sz * F8(sy);
         F8 ez = sz * F8(cy) - rx * F8(sy);
 
-        // Perky upright-leaning rounded-triangle plush ears matching image_5c9eb6 & image_5c9e94
-        F8 dTri = sdTri2D8(ex, ey, 0.16f, 0.96f, 0.57f, 0.78f, 0.39f, 1.24f);
-        F8 ox = (ex - F8(0.44f)) * F8(1.0f / 0.13f);
-        F8 oy = (ey - F8(0.99f)) * F8(1.0f / 0.21f);
-        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.11f);
-        F8 d2D = smin8(dTri, dOuter, 0.06f) - F8(0.018f);
+        // Sleek, perky pointed cat ears matching user's red outline in image_5c4063.jpg (no bulbous outer bubble!)
+        F8 dTri = sdTri2D8(ex, ey, 0.16f, 0.99f, 0.56f, 0.77f, 0.37f, 1.25f);
+        // Very gentle upward-swooping pinch along inner slope so the ear tip perks neatly
+        F8 innerMask = clamp01((F8(0.35f) - ex) * F8(8.0f));
+        F8 midSlope = max8(F8(0.0f), F8(1.0f) - abs8(ey - F8(1.11f)) * F8(7.5f));
+        F8 d2D = dTri - F8(0.016f) + innerMask * midSlope * F8(0.014f);
 
-        // Subtle fluffy silhouette tufts along ear perimeter (zero trig intrinsics needed, 100% AVX2-safe)
-        F8 w1 = abs8(ey * F8(16.0f) - ex * F8(6.0f));
+        // Subtle fluffy outer-rim tufts (emphasize outer edge fluff!)
+        F8 outerMask = clamp01((ex - F8(0.38f)) * F8(8.0f));
+        F8 w1 = abs8(ey * F8(18.0f) - ex * F8(5.0f));
         F8 t1 = abs8(w1 - F8(1.0f));
-        F8 ruff = max8(F8(0.0f), F8(0.010f) - t1 * F8(0.010f));
+        F8 ruff = max8(F8(0.0f), F8(0.012f) - t1 * F8(0.012f)) * outerMask;
         d2D = d2D - ruff;
 
         // Soft front-outer plush concavity (scoops gently inward on front ear dish!)
@@ -2065,8 +2067,8 @@ private:
 
             // 1. FRONT FACE DECALS
             if (qh.z > 0.14f && nLocal.z > 0.18f) {
-                float fx = qh.x / 0.585f;
-                float fy = qh.y / 0.495f;
+                float fx = qh.x / 0.505f;
+                float fy = qh.y / 0.420f;
                 if (pose_.expr == FaceExpr::Shock) {
                     fy *= lerpf(1.0f, 1.0f / std::max(invSqY_, 0.65f), 0.95f) * 0.90f;
                 }
@@ -2515,16 +2517,16 @@ private:
                     float ex = 0.36f + (sx - 0.36f) * cy + sz * sy;
                     float frontFace = smoothstep(-0.10f, 0.28f, h.normalLoc.z);
 
-                    // Feathered tufted fur-fringe seam between dark fluffy wedge & smooth grey ear dish
-                    float tuft = 0.022f * std::sin(ey * 58.0f + ex * 18.0f)
-                               + 0.011f * std::sin(ey * 135.0f - ex * 40.0f);
-                    float seamX = 0.385f + (ey - 0.96f) * 0.08f + tuft;
-                    float inDishMedial = smoothstep(seamX - 0.024f, seamX + 0.024f, ex);
+                    // Feathered tufted fur-fringe seam between dark fluffy peak & smooth grey ear dish
+                    float tuft = 0.018f * std::sin(ey * 62.0f + ex * 20.0f)
+                               + 0.010f * std::sin(ey * 140.0f - ex * 45.0f);
+                    float seamX = 0.365f + (ey - 0.99f) * 0.06f + tuft;
+                    float inDishMedial = smoothstep(seamX - 0.022f, seamX + 0.022f, ex);
 
-                    // Thin feathered dark fluffy rim along outer curved ear border
-                    float outerEdge = 0.560f - std::max(0.0f, ey - 0.95f) * 0.42f - tuft * 0.45f;
-                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.032f, outerEdge + 0.018f, ex);
-                    float insideTopRim   = 1.0f - smoothstep(1.175f, 1.235f, ey);
+                    // Prominent feathered dark fluffy rim along the OUTER curved ear edge
+                    float outerSlope = 0.560f - (ey - 0.77f) * 0.395f - tuft * 0.65f;
+                    float insideOuterRim = 1.0f - smoothstep(outerSlope - 0.048f, outerSlope + 0.012f, ex);
+                    float insideTopRim   = 1.0f - smoothstep(1.165f, 1.225f, ey);
                     float dishMask = frontFace * inDishMedial * insideOuterRim * insideTopRim;
 
                     // Soft dark plush hollow crease right beside the inner fur wedge
