@@ -1,0 +1,25 @@
+name: Build ShuBeanCursorDesktop
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build with MSVC (build.ps1)
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Upload ShuBeanCursorDesktop.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShuBeanCursorDesktop-Windows
+          path: |
+            build/ShuBeanCursorDesktop.exe
+            build/ShuBeanCursor.exe

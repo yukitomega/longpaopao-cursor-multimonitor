@@ -1,0 +1,32 @@
+# Reference photos & local private assets
+龙泡泡参考图/
+bgm/
+video_out/
+龙泡泡鼠标合集/
+*.mp4
+*.mkv
+*.mov
+*.mp3
+*.wav
+*.m4a
+*.flac
+
+
+# Build outputs & local user preferences
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+*.exe
+*.obj
+*.o
+*.res
+*.pdb
+*.ilk
+preferences.ini
+
+# IDE / OS junk
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
