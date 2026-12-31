@@ -72,6 +72,7 @@ enum MenuCmd : UINT {
     CMD_SIZE_150     = 1004,
     CMD_BEAN_SHU     = 1005,
     CMD_BEAN_NIAN    = 1006,
+    CMD_BEAN_TANGTANG = 1007,
     CMD_SIZE_CUSTOM  = 1008,
     CMD_STICKER      = 1010,
     CMD_HIDE_CAPTURE = 1013,
@@ -364,7 +365,7 @@ bool parseIniIntStrict(const wchar_t* s, int& outVal) {
 }
 
 void loadConfig(AppConfig& cfg, const std::wstring& path) {
-    cfg.beanId           = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 1);
+    cfg.beanId           = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 2);
     wchar_t pctBuf[32]{};
     GetPrivateProfileStringW(L"ShuBean", L"SizePct", L"__MISSING__", pctBuf, static_cast<DWORD>(std::size(pctBuf)), path.c_str());
     if (std::wcscmp(pctBuf, L"__MISSING__") != 0) {
@@ -1229,6 +1230,7 @@ void showTrayMenu(AppState& app) {
     HMENU hBean = CreatePopupMenu();
     AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 0 ? MF_CHECKED : 0), CMD_BEAN_SHU,  L"黍泡泡(Shu Bean)");
     AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 1 ? MF_CHECKED : 0), CMD_BEAN_NIAN, L"年泡泡(Nian Bean)");
+    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 2 ? MF_CHECKED : 0), CMD_BEAN_TANGTANG, L"汤汤 (山团团)");
 
     HMENU hMode = CreatePopupMenu();
     AppendMenuW(hMode, MF_STRING | (app.cfg.behaviorMode == 0 ? MF_CHECKED : 0), CMD_MODE_FOLLOW, L"跟随鼠标(默认)");
@@ -1324,7 +1326,7 @@ void showTrayMenu(AppState& app) {
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_LONG,  L"经典拉长豆(Long Bean)");
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_NOD,   L"点头嗯。");
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SHOCK, L"惊吓炸毛(O O)");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  app.cfg.beanId == 1 ? L"喷火冲刺(Zoomie)" : L"彩虹冲刺(Zoomie)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  app.cfg.beanId == 2 ? L"冰水冲刺(Zoomie)" : (app.cfg.beanId == 1 ? L"喷火冲刺(Zoomie)" : L"彩虹冲刺(Zoomie)"));
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SLEEP, L"慢慢犯困入睡(过渡演示)");
 
     wchar_t modeLabel[64];
@@ -1377,7 +1379,7 @@ void showTrayMenu(AppState& app) {
         opBuf.append(L"%)");
     }
 
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),    app.cfg.beanId == 1 ? L"龙泡泡形象(年泡泡)" : L"龙泡泡形象(黍泡泡)");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),    app.cfg.beanId == 2 ? L"龙泡泡形象(汤汤·山团团)" : (app.cfg.beanId == 1 ? L"龙泡泡形象(年泡泡)" : L"龙泡泡形象(黍泡泡)"));
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hMode),    modeLabel);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDist),    distLabel);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSize),    sizeLabel);
@@ -1535,8 +1537,9 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             bool changed = false;
             switch (LOWORD(wp)) {
                 case CMD_BEAN_SHU:
-                case CMD_BEAN_NIAN: {
-                    int nextId = (LOWORD(wp) == CMD_BEAN_NIAN) ? 1 : 0;
+                case CMD_BEAN_NIAN:
+                case CMD_BEAN_TANGTANG: {
+                    int nextId = (LOWORD(wp) == CMD_BEAN_TANGTANG) ? 2 : ((LOWORD(wp) == CMD_BEAN_NIAN) ? 1 : 0);
                     if (app.cfg.beanId != nextId) {
                         app.cfg.beanId = nextId;
                         changed = true;
