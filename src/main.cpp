@@ -2184,7 +2184,9 @@ int main(int argc, char** argv) {
 
     MSG msg{};
     while (app.running) {
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        // Bound per-frame message dispatch so a high-polling WM_INPUT flood can never starve rendering (Issue #4)
+        int dispatchBudget = 256;
+        while (dispatchBudget-- > 0 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 app.running = false;
                 break;
@@ -2507,8 +2509,9 @@ int main(int argc, char** argv) {
                     break; // Frame deadline timer fired cleanly
                 }
                 if (w == WAIT_OBJECT_0 + 1) {
-                    // Drain incoming tray/relaunch/dialog GUI messages immediately, then keep waiting until targetEnd!
-                    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    // Drain incoming tray/relaunch/dialog GUI messages immediately (bounded to prevent WM_INPUT starvation), then keep waiting until targetEnd!
+                    int waitDispatchBudget = 256;
+                    while (waitDispatchBudget-- > 0 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
                         if (msg.message == WM_QUIT) {
                             app.running = false;
                             break;
@@ -2519,7 +2522,7 @@ int main(int argc, char** argv) {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
-                    if (!app.running || app.cfg.paused) break;
+                    if (!app.running || app.cfg.paused || waitDispatchBudget < 0) break;
                     continue;
                 }
                 if (w == WAIT_FAILED) {

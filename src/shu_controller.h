@@ -396,6 +396,7 @@ public:
 
                 posX += velX * dt;
                 posY += velY * dt;
+                clampPosAndOutwardVel(bounds);
 
                 float spd = std::hypot(velX, velY) * invDpi;
                 float moveThresh = wasMoving_ ? 10.0f : 22.0f;
@@ -469,12 +470,7 @@ public:
                     velY *= damp;
                     posX += velX * dt;
                     posY += velY * dt;
-                    // Keep settled Follow position visible when cursor is on the same monitor (never blocks monitor crossings!)
-                    if (bounds.valid &&
-                        in.cursorX >= bounds.minX - 160.0f * safeDpi && in.cursorX <= bounds.maxX + 160.0f * safeDpi &&
-                        in.cursorY >= bounds.minY - 160.0f * safeDpi && in.cursorY <= bounds.maxY + 160.0f * safeDpi) {
-                        clampPosAndOutwardVel(bounds);
-                    }
+                    clampPosAndOutwardVel(bounds);
 
                     float spd = std::hypot(velX, velY) * invDpi;
                     moving = (spd > (wasMoving_ ? 10.0f : 22.0f));
