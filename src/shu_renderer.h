@@ -27,6 +27,7 @@ struct RenderOpts {
     float subpixelX      = 0.0f;   // Fractional [-0.5, +0.5] subpixel X offset for silky slow glide
     float subpixelY      = 0.0f;   // Fractional [-0.5, +0.5] subpixel Y offset for silky slow glide
     float bodyReuseTolPx = 0.0f;   // Reuse the last raymarched body while nothing moved more than this (0 = off)
+    uint64_t surfaceGen  = 0;      // Monotonic DIB generation for zero-cost unchanged-frame output reuse (0 = disabled)
     bool  stickerBorder  = true;   // Warm off-white Cat-Cursor style sticker halo (#F6F6F3)
     bool  groundShadow   = true;   // Soft contact drop shadow underneath
     bool  enableFx       = true;   // Floating Zzz / hearts / shock burst / zoomie trail
@@ -52,7 +53,8 @@ class MiniPool {
 public:
     explicit MiniPool(int maxWorkers = 4) {
         int hw = static_cast<int>(std::thread::hardware_concurrency());
-        workerCount_ = std::clamp(hw > 0 ? hw : 1, 1, std::max(maxWorkers, 1));
+        int polite = (hw > 1) ? (hw / 2) : 1;
+        workerCount_ = std::clamp(polite, 1, std::max(maxWorkers, 1));
         workers_.reserve(static_cast<size_t>(workerCount_ - 1));
         try {
             for (int i = 1; i < workerCount_; ++i) {
@@ -108,7 +110,7 @@ public:
         }
         while (runOne()) {}
         // Brief spin for immediate worker finish, then real OS sleep if any worker was preempted!
-        for (int spins = 0; spins < 1200; ++spins) {
+        for (int spins = 0; spins < 240; ++spins) {
             if (pending_.load(std::memory_order_acquire) == 0) return;
             _mm_pause();
         }
@@ -153,7 +155,7 @@ private:
             if (runOne()) continue;
             // Very short spin to bridge consecutive passes of one frame, then a real OS sleep.
             bool got = false;
-            for (int i = 0; i < 300 && !got; ++i) {
+            for (int i = 0; i < 64 && !got; ++i) {
                 _mm_pause();
                 got = hasWork();
             }
@@ -238,10 +240,11 @@ public:
     static constexpr Color3 COL_NIAN_SASH_RED  = Color3::fromHex(0xC2382C);
     static constexpr Color3 COL_NIAN_DROOL     = Color3::fromHex(0x7CCEF8);
 
-    void render(const ShuPose& pose, const RenderOpts& opts, uint8_t* outPixels, bool outRGBA = false) {
+    // Returns true if outPixels was updated; returns false when surfaceGen-gated unchanged-frame reuse skipped work!
+    bool render(const ShuPose& pose, const RenderOpts& opts, uint8_t* outPixels, bool outRGBA = false) {
         const int W = opts.width;
         const int H = opts.height;
-        if (W <= 0 || H <= 0 || !outPixels) return;
+        if (W <= 0 || H <= 0 || !outPixels) return false;
 
         ensureBuffers(W, H);
         const bool reuseBody = canReuseBody(pose, opts);
@@ -250,10 +253,14 @@ public:
             bodyPose_ = pose;
             bodyOpts_ = opts;
             bodyValid_ = true;
+            compValid_ = false;
+            sleepBaseValid_ = false;
         }
 
-        const float inkPx = std::max(1.25f, 1.55f * (pxPerUnit_ / 72.0f));
-        const float stickerPx = opts.stickerBorder ? std::max(2.0f, 2.75f * (pxPerUnit_ / 72.0f)) : 0.0f;
+        const float smallK = (std::min(W, H) < 140)
+            ? clampf(static_cast<float>(std::min(W, H)) / 156.0f, 0.35f, 1.0f) * 0.75f : 1.0f;
+        const float inkPx = std::max(1.25f * smallK, 1.55f * (pxPerUnit_ / 72.0f));
+        const float stickerPx = opts.stickerBorder ? std::max(2.0f * smallK, 2.75f * (pxPerUnit_ / 72.0f)) : 0.0f;
         const float outlinePadPx = inkPx + stickerPx + 2.0f;
         const float outlinePadWorld = outlinePadPx * invPxPerUnit_;
 
@@ -538,7 +545,113 @@ public:
         const float chiliDir = (sYaw >= 0.0f) ? 1.0f : -1.0f;
         const float chiliCx = chiliDir * (0.58f + 0.20f * std::fabs(sYaw));
         const float chiliCy = 0.032f;
+
+        // Fast zero-CPU exit for unchanged Idle/Drowsy frames when caller owns a persistent DIB (surfaceGen != 0)!
+        const uint8_t masterAByte = toByte(masterA);
+        const bool staticOutput = (!hasFgFx && !hasRainbow && !hasNianChili && !opts.bgClearOpaque);
+        if (reuseBody && staticOutput && opts.surfaceGen != 0 && compValid_ &&
+            compSurfGen_ == opts.surfaceGen && compOutPtr_ == outPixels &&
+            masterAByte == compAlphaByte_ &&
+            std::fabs(pose.bounceY - compBounceY_) < 0.002f &&
+            std::fabs(pose.longBean - compLongBean_) < 0.002f &&
+            opts.groundShadow == compShadow_ && outRGBA == compRGBA_) {
+            return false;
+        }
+
+        // Fast Sleep Zzz dirty-rect path (premul-safe across all masterAlpha > 0, within <=1 byte of full float composite)
+        const bool canUseSleepBase = zzzOnly && !hasRainbow && !opts.bgClearOpaque && !outRGBA &&
+                                     opts.surfaceGen != 0 && masterAByte > 0;
+        struct PixRect { int x0, y0, x1, y1; bool valid; };
+        auto computeZzzRects = [&](PixRect (&rects)[2]) {
+            for (int i = 0; i < 2; ++i) {
+                float pad = zzz[i].z;
+                int rx0 = static_cast<int>(std::floor(centerX_ + (zzz[i].x - pad) * pxPerUnit_)) - 2;
+                int rx1 = static_cast<int>(std::ceil (centerX_ + (zzz[i].x + pad) * pxPerUnit_)) + 2;
+                int ry0 = static_cast<int>(std::floor(centerY_ - (zzz[i].y + pad) * pxPerUnit_)) - 2;
+                int ry1 = static_cast<int>(std::ceil (centerY_ - (zzz[i].y - pad) * pxPerUnit_)) + 2;
+                rx0 = std::clamp(rx0, 0, W - 1);
+                rx1 = std::clamp(rx1, 0, W - 1);
+                ry0 = std::clamp(ry0, 0, H - 1);
+                ry1 = std::clamp(ry1, 0, H - 1);
+                rects[i] = {rx0, ry0, rx1, ry1, rx0 <= rx1 && ry0 <= ry1};
+            }
+        };
+        auto stampZzzRects = [&](const PixRect (&rects)[2]) {
+            for (int i = 0; i < 2; ++i) {
+                if (!rects[i].valid) continue;
+                for (int py = rects[i].y0; py <= rects[i].y1; ++py) {
+                    float cy = (centerY_ - (py + 0.5f)) * invPxPerUnit_;
+                    for (int px = rects[i].x0; px <= rects[i].x1; ++px) {
+                        if (i == 1 && rects[0].valid &&
+                            px >= rects[0].x0 && px <= rects[0].x1 &&
+                            py >= rects[0].y0 && py <= rects[0].y1) {
+                            continue;
+                        }
+                        float cx = ((px + 0.5f) - centerX_) * invPxPerUnit_;
+                        Color3 fxC;
+                        float fxA = evalForegroundFx(cx, cy, pose, fxC);
+                        if (fxA <= 0.002f) continue;
+                        fxA = clampf(fxA, 0.0f, 1.0f);
+                        const uint8_t* src = sleepBaseBuf_.data() + (py * W + px) * 4;
+                        float inv255 = 1.0f / 255.0f;
+                        float bB = src[0] * inv255, bG = src[1] * inv255, bR = src[2] * inv255, bA = src[3] * inv255;
+                        float fxScaledA = fxA * masterA;
+                        float oneMinus = 1.0f - fxA;
+                        float oB = fxC.b * fxScaledA + bB * oneMinus;
+                        float oG = fxC.g * fxScaledA + bG * oneMinus;
+                        float oR = fxC.r * fxScaledA + bR * oneMinus;
+                        float oA = fxScaledA + bA * oneMinus;
+                        uint8_t* dst = outPixels + (py * W + px) * 4;
+                        uint8_t aByte = toByte(oA);
+                        dst[0] = std::min(aByte, toByte(oB));
+                        dst[1] = std::min(aByte, toByte(oG));
+                        dst[2] = std::min(aByte, toByte(oR));
+                        dst[3] = aByte;
+                    }
+                }
+            }
+        };
+
+        if (reuseBody && canUseSleepBase && sleepBaseValid_ &&
+            sleepSurfGen_ == opts.surfaceGen && sleepOutPtr_ == outPixels &&
+            static_cast<int>(sleepBaseBuf_.size()) == W * H * 4 &&
+            masterAByte == sleepAlphaByte_ &&
+            std::fabs(pose.bounceY - sleepBounceY_) < 0.002f &&
+            std::fabs(pose.longBean - sleepLongBean_) < 0.002f &&
+            opts.groundShadow == sleepShadow_ &&
+            hasNianChili == sleepHasChili_ &&
+            (!hasNianChili || (std::fabs(pose.fxZzz - sleepFxZzz_) < 0.002f &&
+                               std::fabs(pose.yaw - sleepYaw_) < 0.002f))) {
+            // Restore previous Zzz dirty rects from cached base, then stamp only the new Zzz rects!
+            for (int i = 0; i < 2; ++i) {
+                if (!prevZzzValid_[i]) continue;
+                int rx0 = std::clamp(prevZzzRect_[i][0], 0, W - 1);
+                int ry0 = std::clamp(prevZzzRect_[i][1], 0, H - 1);
+                int rx1 = std::clamp(prevZzzRect_[i][2], 0, W - 1);
+                int ry1 = std::clamp(prevZzzRect_[i][3], 0, H - 1);
+                size_t rowBytes = static_cast<size_t>(rx1 - rx0 + 1) * 4;
+                for (int py = ry0; py <= ry1; ++py) {
+                    size_t off = static_cast<size_t>(py * W + rx0) * 4;
+                    std::memcpy(outPixels + off, sleepBaseBuf_.data() + off, rowBytes);
+                }
+            }
+            PixRect curRects[2];
+            computeZzzRects(curRects);
+            stampZzzRects(curRects);
+            for (int i = 0; i < 2; ++i) {
+                prevZzzRect_[i][0] = curRects[i].x0;
+                prevZzzRect_[i][1] = curRects[i].y0;
+                prevZzzRect_[i][2] = curRects[i].x1;
+                prevZzzRect_[i][3] = curRects[i].y1;
+                prevZzzValid_[i] = curRects[i].valid;
+            }
+            return true;
+        }
+        const bool buildSleepBase = canUseSleepBase;
+        const bool deferZzzForBase = buildSleepBase;
+
         auto fxMayCover = [&](float cx, float cy) {
+            if (deferZzzForBase) return false;
             if (!zzzOnly) return hasFgFx;
             for (const Vec3& z : zzz) {
                 if (std::fabs(cx - z.x) < z.z && std::fabs(cy - z.y) < z.z) return true;
@@ -662,6 +775,46 @@ public:
                 }
             }
         });
+
+        if (buildSleepBase) {
+            sleepBaseBuf_.resize(static_cast<size_t>(W) * H * 4);
+            std::memcpy(sleepBaseBuf_.data(), outPixels, sleepBaseBuf_.size());
+            PixRect curRects[2];
+            computeZzzRects(curRects);
+            stampZzzRects(curRects);
+            for (int i = 0; i < 2; ++i) {
+                prevZzzRect_[i][0] = curRects[i].x0;
+                prevZzzRect_[i][1] = curRects[i].y0;
+                prevZzzRect_[i][2] = curRects[i].x1;
+                prevZzzRect_[i][3] = curRects[i].y1;
+                prevZzzValid_[i] = curRects[i].valid;
+            }
+            sleepBaseValid_ = true;
+            sleepSurfGen_   = opts.surfaceGen;
+            sleepOutPtr_    = outPixels;
+            sleepAlphaByte_ = masterAByte;
+            sleepBounceY_   = pose.bounceY;
+            sleepLongBean_  = pose.longBean;
+            sleepShadow_    = opts.groundShadow;
+            sleepHasChili_  = hasNianChili;
+            sleepFxZzz_     = pose.fxZzz;
+            sleepYaw_       = pose.yaw;
+            compValid_      = false;
+        } else if (staticOutput && opts.surfaceGen != 0) {
+            compValid_      = true;
+            compSurfGen_    = opts.surfaceGen;
+            compOutPtr_     = outPixels;
+            compAlphaByte_  = masterAByte;
+            compBounceY_    = pose.bounceY;
+            compLongBean_   = pose.longBean;
+            compShadow_     = opts.groundShadow;
+            compRGBA_       = outRGBA;
+            sleepBaseValid_ = false;
+        } else {
+            compValid_      = false;
+            sleepBaseValid_ = false;
+        }
+        return true;
     }
 
 private:
@@ -786,6 +939,29 @@ private:
     ShuPose    bodyPose_{};          // pose / options the cached body buffers were raymarched with
     RenderOpts bodyOpts_{};
     bool       bodyValid_ = false;
+
+    bool       compValid_    = false;
+    uint64_t   compSurfGen_  = 0;
+    uint8_t*   compOutPtr_   = nullptr;
+    uint8_t    compAlphaByte_ = 0;
+    float      compBounceY_  = 0.0f;
+    float      compLongBean_ = 0.0f;
+    bool       compShadow_   = false;
+    bool       compRGBA_     = false;
+
+    std::vector<uint8_t> sleepBaseBuf_;
+    bool       sleepBaseValid_ = false;
+    uint64_t   sleepSurfGen_   = 0;
+    uint8_t*   sleepOutPtr_    = nullptr;
+    uint8_t    sleepAlphaByte_ = 0;
+    float      sleepBounceY_   = 0.0f;
+    float      sleepLongBean_  = 0.0f;
+    bool       sleepShadow_    = false;
+    bool       sleepHasChili_  = false;
+    float      sleepFxZzz_     = 0.0f;
+    float      sleepYaw_       = 0.0f;
+    int        prevZzzRect_[2][4]{};
+    bool       prevZzzValid_[2]{};
 
     // True when the cached raymarch is still within bodyReuseTolPx of the requested pose.
     // Always compared against the last RENDERED pose, so the error cannot build up over time.

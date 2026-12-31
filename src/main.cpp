@@ -60,15 +60,36 @@ namespace {
 constexpr UINT WM_TRAYICON = WM_APP + 101;
 constexpr UINT TRAY_ID     = 1;
 
+constexpr int MIN_SIZE_PCT      = 40;
+constexpr int MAX_SIZE_PCT      = 250;
+constexpr int BASE_LOGICAL_SIZE = 204;
+
 enum MenuCmd : UINT {
-    CMD_SIZE_S       = 1001,
-    CMD_SIZE_M       = 1002,
-    CMD_SIZE_L       = 1003,
+    CMD_SIZE_75      = 1001,
+    CMD_SIZE_100     = 1002,
+    CMD_SIZE_125     = 1003,
+    CMD_SIZE_150     = 1004,
     CMD_BEAN_SHU     = 1005,
     CMD_BEAN_NIAN    = 1006,
+    CMD_SIZE_CUSTOM  = 1008,
     CMD_STICKER      = 1010,
-    CMD_GAME_SILENCE = 1011,
     CMD_HIDE_CAPTURE = 1013,
+
+    // Custom size dialog control IDs
+    IDC_SIZE_EDIT    = 2001,
+    IDC_SIZE_APPLY   = 2002,
+    IDC_SIZE_HINT    = 2003,
+    IDC_SIZE_PROMPT  = 2004,
+    IDC_SIZE_UNIT    = 2005,
+
+    // Fullscreen / game silence mode & process whitelist
+    CMD_SILENCE_OFF   = 1070,
+    CMD_SILENCE_GAMES = 1071,
+    CMD_SILENCE_ALL   = 1072,
+    CMD_WL_ADD_LAST   = 1073,
+    CMD_WL_OPEN_INI   = 1074,
+    CMD_WL_RELOAD     = 1075,
+    CMD_WL_CLEAR      = 1076,
 
     // Adjustable text-edit translucency percentage (100 = disabled / opaque)
     CMD_TEXT_PCT_100 = 1040,
@@ -87,17 +108,44 @@ enum MenuCmd : UINT {
     CMD_SPEED_NORMAL = 1060,
     CMD_SPEED_TURBO  = 1061,
 
+    // Activity mode & stationary docking helpers
+    CMD_MODE_FOLLOW  = 1080,
+    CMD_MODE_ROAM    = 1081,
+    CMD_MODE_STATIC  = 1082,
+    CMD_PLACE_PICK   = 1083,
+    CMD_DOCK_BR      = 1084,
+    CMD_DOCK_BL      = 1085,
+    CMD_DOCK_TR      = 1086,
+    CMD_DOCK_TL      = 1087,
+
+    // Follow distance presets (logical px)
+    CMD_DIST_36      = 1090,
+    CMD_DIST_56      = 1091,
+    CMD_DIST_100     = 1092,
+    CMD_DIST_160     = 1093,
+    CMD_DIST_240     = 1094,
+    CMD_DIST_340     = 1095,
+
+    // Normal (always-on) opacity presets
+    CMD_NORM_OP_100  = 1100,
+    CMD_NORM_OP_85   = 1101,
+    CMD_NORM_OP_70   = 1102,
+    CMD_NORM_OP_55   = 1103,
+    CMD_NORM_OP_40   = 1104,
+    CMD_NORM_OP_25   = 1105,
+    CMD_NORM_OP_15   = 1106,
+
     CMD_DEMO_HAPPY   = 1020,
     CMD_DEMO_LONG    = 1021,
     CMD_DEMO_NOD     = 1022,
     CMD_DEMO_SHOCK   = 1023,
     CMD_DEMO_SLEEP   = 1024,
     CMD_DEMO_ZOOM    = 1025,
-    // Multi-monitor display rules
-    CMD_MON_ALL       = 1070,
-    CMD_MON_CHECK_ALL = 1071,
-    CMD_MON_CLEAR_ALL = 1072,
-    CMD_MON_SLOT_BASE = 1100, // 1100..1131 for up to 32 monitors
+    // Multi-monitor display rules (YUKITO derivative mod)
+    CMD_MON_ALL       = 1200,
+    CMD_MON_CHECK_ALL = 1201,
+    CMD_MON_CLEAR_ALL = 1202,
+    CMD_MON_SLOT_BASE = 1210, // 1210..1241 for up to 32 monitors
 
     CMD_PAUSE        = 1030,
     CMD_EXIT         = 1099,
@@ -114,43 +162,70 @@ struct MonitorSlot {
 
 struct AppConfig {
     int  beanId           = 0;     // 0=Shu (黍泡泡), 1=Nian (年泡泡)
-    int  sizePreset       = 1;     // 0=S(156), 1=M(204), 2=L(256)
+    int  sizePct          = 100;   // 40..250 (100% = 204 logical px)
+    int  behaviorMode     = 0;     // 0=Follow, 1=FreeRoam, 2=Stationary
+    int  followDistPx     = 56;    // 30..400 logical px (default 56)
+    int  normalOpacityPct = 100;   // 15..100 (100 = opaque default)
     int  textOpacityPct   = 40;    // 100(off), 80, 60, 40, 25, 15
     int  fpsCap           = 60;    // 30, 60, 120
     int  speedMode        = 1;     // 0=Normal, 1=Turbo (time-based boost)
+    int  silenceMode      = 1;     // 0=Off, 1=GamesOnly (default), 2=AllFullscreen
+    bool hasStationaryPos = false;
+    int  stationaryX      = 0;
+    int  stationaryY      = 0;
     bool stickerBorder    = true;
-    bool gameSilence      = true;
-    bool hideInCapture      = false;
-    bool paused             = false;
+    bool hideInCapture    = false;
+    bool firstRunTipShown = false;
+    bool paused           = false;
     bool displayAllMonitors = true; // true = 全部显示(默认), false = 部分显示
     std::vector<std::wstring> enabledMonitors; // checked device names for 部分显示
+    std::vector<std::wstring> whitelist;
 };
 
 struct RawMouseAccum {
-    bool leftDown = false;
-    bool leftClicked = false;
-    bool rightClicked = false;
-    bool middleClicked = false;
+    bool  leftDown = false;
+    bool  leftClicked = false;
+    bool  rightClicked = false;
+    bool  middleClicked = false;
     float scrollDelta = 0.0f;
+    // Exact button-down edge & cursor coordinates captured at the instant of click during place-pick
+    bool  pickEventPending = false;
+    bool  pickEventIsLeft  = false;
+    POINT pickEventPt{};
 };
 
 struct AppState {
     HWND overlayHwnd = nullptr;
     HWND inputHwnd   = nullptr;
+    HWND sizeDlgHwnd = nullptr;
+    HWND sizeDlgEdit = nullptr;
+    HWND sizeDlgHint = nullptr;
+    HFONT sizeDlgFont = nullptr;
+    bool sizeDlgHintErr = false;
+    bool sizeDlgUpdating = false;
     HICON trayIcon   = nullptr;
     bool  trayIconOwned = false;
     NOTIFYICONDATAW nid{};
     UINT wmTaskbarCreated = 0;
+    UINT wmShowSettings   = 0;
+    bool menuOpen         = false;
+    bool rawInputRegistered = false;
     bool captureAffinityApplied = false;
     bool dpiDirty = true;
     std::wstring configPath;
+    std::wstring pendingLastSilenced;
 
-    HDC     memDC    = nullptr;
-    HBITMAP dibBmp   = nullptr;
-    HBITMAP oldBmp   = nullptr;
-    uint8_t* dibBits = nullptr;
-    int     bufW     = 0;
-    int     bufH     = 0;
+    HDC      memDC    = nullptr;
+    HBITMAP  dibBmp   = nullptr;
+    HBITMAP  oldBmp   = nullptr;
+    uint8_t* dibBits  = nullptr;
+    int      bufW     = 0;
+    int      bufH     = 0;
+    uint64_t surfaceGen = 0;
+    int      lastWx   = -999999;
+    int      lastWy   = -999999;
+    bool     lastPresented = false;
+    std::chrono::steady_clock::time_point lastUlwSubmit{};
 
     int ulwFailStreak = 0;
     std::chrono::steady_clock::time_point nextUlwRetry{};
@@ -170,6 +245,14 @@ struct AppState {
     float curAlpha     = 1.0f;
     bool  overlayShown = false;
     bool  running      = true;
+
+    // One-shot "click desktop to park stationary bean" pick state
+    bool  placePickActive      = false;
+    bool  placePickWaitRelease = true;
+    bool  placePickPrevPaused  = false;
+    int   placePickPrevMode    = 0;
+    float placePickPrevX       = 400.0f;
+    float placePickPrevY       = 400.0f;
 };
 
 AppState* g_app = nullptr;
@@ -183,24 +266,147 @@ std::wstring getExeConfigPath() {
     return s + L"preferences.ini";
 }
 
-void loadConfig(AppConfig& cfg, const std::wstring& path) {
-    cfg.beanId         = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 1);
-    cfg.sizePreset     = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"SizePreset", 1, path.c_str()), 0, 2);
-    cfg.textOpacityPct = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"TextOpacityPct", 40, path.c_str()), 10, 100);
-    int fps = GetPrivateProfileIntW(L"ShuBean", L"FpsCap", 60, path.c_str());
-    cfg.fpsCap         = (fps == 30 || fps == 120) ? fps : 60;
-    cfg.speedMode      = GetPrivateProfileIntW(L"ShuBean", L"SpeedMode", 1, path.c_str()) != 0 ? 1 : 0;
-    cfg.stickerBorder  = GetPrivateProfileIntW(L"ShuBean", L"StickerBorder", 1, path.c_str()) != 0;
-    cfg.gameSilence    = GetPrivateProfileIntW(L"ShuBean", L"GameSilence", 1, path.c_str()) != 0;
-    cfg.hideInCapture      = GetPrivateProfileIntW(L"ShuBean", L"HideInCapture", 0, path.c_str()) != 0;
-    cfg.displayAllMonitors = GetPrivateProfileIntW(L"ShuBean", L"DisplayAllMonitors", 1, path.c_str()) != 0;
+std::wstring normalizeProcEntry(const std::wstring& raw) {
+    size_t b = 0, e = raw.size();
+    while (b < e && (raw[b] == L' ' || raw[b] == L'\t' || raw[b] == L'"')) ++b;
+    while (e > b && (raw[e - 1] == L' ' || raw[e - 1] == L'\t' || raw[e - 1] == L'"')) --e;
+    std::wstring s = raw.substr(b, e - b);
+    size_t slash = s.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) s = s.substr(slash + 1);
+    for (wchar_t& ch : s) {
+        if (ch == L',' || ch == L';' || ch == L'|' || ch == L'\r' || ch == L'\n') return {};
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+    return s;
+}
 
+std::vector<std::wstring> parseWhitelist(const wchar_t* raw) {
+    std::vector<std::wstring> out;
+    if (!raw) return out;
+    std::wstring cur;
+    auto flush = [&]() {
+        std::wstring entry = normalizeProcEntry(cur);
+        cur.clear();
+        if (entry.empty() || out.size() >= 64) return;
+        for (const auto& existing : out) {
+            if (existing == entry) return;
+        }
+        out.push_back(std::move(entry));
+    };
+    for (const wchar_t* p = raw; *p; ++p) {
+        if (*p == L',' || *p == L';' || *p == L'|') {
+            flush();
+        } else {
+            cur.push_back(*p);
+        }
+    }
+    flush();
+    return out;
+}
+
+std::wstring joinWhitelist(const std::vector<std::wstring>& wl) {
+    std::wstring s;
+    for (size_t i = 0; i < wl.size(); ++i) {
+        if (i > 0) s.push_back(L',');
+        s.append(wl[i]);
+    }
+    return s;
+}
+
+bool whitelistContains(const std::vector<std::wstring>& wl, const std::wstring& procLower) {
+    if (procLower.empty()) return false;
+    for (const auto& item : wl) {
+        if (_wcsicmp(item.c_str(), procLower.c_str()) == 0) return true;
+    }
+    return false;
+}
+
+void reloadWhitelistFromIni(AppConfig& cfg, const std::wstring& path) {
+    // Grow read buffer dynamically up to 32768 wchars so long whitelists are never silently truncated!
+    std::vector<wchar_t> buf(4096, L'\0');
+    for (;;) {
+        DWORD n = GetPrivateProfileStringW(L"ShuBean", L"Whitelist", L"",
+                                           buf.data(), static_cast<DWORD>(buf.size()), path.c_str());
+        if (n < buf.size() - 2 || buf.size() >= 32768) break;
+        buf.resize(buf.size() * 2, L'\0');
+    }
+    cfg.whitelist = parseWhitelist(buf.data());
+}
+
+void saveWhitelist(const std::vector<std::wstring>& wl, const std::wstring& path) {
+    std::wstring wlStr = joinWhitelist(wl);
+    WritePrivateProfileStringW(L"ShuBean", L"Whitelist", wlStr.c_str(), path.c_str());
+}
+
+void saveFirstRunTipShown(const std::wstring& path) {
+    WritePrivateProfileStringW(L"ShuBean", L"FirstRunTipShown", L"1", path.c_str());
+}
+
+bool parseIniIntStrict(const wchar_t* s, int& outVal) {
+    if (!s) return false;
+    while (*s == L' ' || *s == L'\t') ++s;
+    bool neg = false;
+    if (*s == L'-') { neg = true; ++s; }
+    else if (*s == L'+') { ++s; }
+    if (*s < L'0' || *s > L'9') return false;
+    long long v = 0;
+    while (*s >= L'0' && *s <= L'9') {
+        v = v * 10 + (*s - L'0');
+        if (v > 100000) v = 100000;
+        ++s;
+    }
+    while (*s == L' ' || *s == L'\t') ++s;
+    if (*s != L'\0') return false;
+    outVal = static_cast<int>(neg ? -v : v);
+    return true;
+}
+
+void loadConfig(AppConfig& cfg, const std::wstring& path) {
+    cfg.beanId           = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 1);
+    wchar_t pctBuf[32]{};
+    GetPrivateProfileStringW(L"ShuBean", L"SizePct", L"__MISSING__", pctBuf, static_cast<DWORD>(std::size(pctBuf)), path.c_str());
+    if (std::wcscmp(pctBuf, L"__MISSING__") != 0) {
+        int parsed = 100;
+        cfg.sizePct      = parseIniIntStrict(pctBuf, parsed) ? std::clamp(parsed, MIN_SIZE_PCT, MAX_SIZE_PCT) : 100;
+    } else {
+        // Seamless migration from legacy SizePreset (0=Small->75%, 1=Medium->100%, 2=Large->125%)
+        int legacy       = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"SizePreset", 1, path.c_str()), 0, 2);
+        cfg.sizePct      = (legacy == 0) ? 75 : ((legacy == 2) ? 125 : 100);
+    }
+    cfg.behaviorMode     = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BehaviorMode", 0, path.c_str()), 0, 2);
+    cfg.followDistPx     = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"FollowDistPx", 56, path.c_str()), 30, 400);
+    cfg.normalOpacityPct = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"NormalOpacityPct", 100, path.c_str()), 15, 100);
+    bool hasStatFlag     = GetPrivateProfileIntW(L"ShuBean", L"HasStationaryPos", 0, path.c_str()) != 0;
+    wchar_t sxBuf[32]{}, syBuf[32]{};
+    GetPrivateProfileStringW(L"ShuBean", L"StationaryX", L"__MISSING__", sxBuf, static_cast<DWORD>(std::size(sxBuf)), path.c_str());
+    GetPrivateProfileStringW(L"ShuBean", L"StationaryY", L"__MISSING__", syBuf, static_cast<DWORD>(std::size(syBuf)), path.c_str());
+    int parsedSx = 0, parsedSy = 0;
+    if (hasStatFlag &&
+        std::wcscmp(sxBuf, L"__MISSING__") != 0 && std::wcscmp(syBuf, L"__MISSING__") != 0 &&
+        parseIniIntStrict(sxBuf, parsedSx) && parseIniIntStrict(syBuf, parsedSy)) {
+        cfg.hasStationaryPos = true;
+        cfg.stationaryX = parsedSx;
+        cfg.stationaryY = parsedSy;
+    } else {
+        cfg.hasStationaryPos = false;
+        cfg.stationaryX = 0;
+        cfg.stationaryY = 0;
+    }
+    cfg.textOpacityPct   = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"TextOpacityPct", 40, path.c_str()), 10, 100);
+    int fps              = GetPrivateProfileIntW(L"ShuBean", L"FpsCap", 60, path.c_str());
+    cfg.fpsCap           = (fps == 30 || fps == 120) ? fps : 60;
+    cfg.speedMode        = GetPrivateProfileIntW(L"ShuBean", L"SpeedMode", 1, path.c_str()) != 0 ? 1 : 0;
+    cfg.stickerBorder    = GetPrivateProfileIntW(L"ShuBean", L"StickerBorder", 1, path.c_str()) != 0;
+    cfg.silenceMode      = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"GameSilence", 1, path.c_str()), 0, 2);
+    cfg.hideInCapture    = GetPrivateProfileIntW(L"ShuBean", L"HideInCapture", 0, path.c_str()) != 0;
+    cfg.firstRunTipShown = GetPrivateProfileIntW(L"ShuBean", L"FirstRunTipShown", 0, path.c_str()) != 0;
+    cfg.displayAllMonitors = GetPrivateProfileIntW(L"ShuBean", L"DisplayAllMonitors", 1, path.c_str()) != 0;
     cfg.enabledMonitors.clear();
     wchar_t monBuf[1024]{};
-    DWORD nRead = GetPrivateProfileStringW(L"ShuBean", L"EnabledMonitors", L"", monBuf,
-                                           static_cast<DWORD>(std::size(monBuf)), path.c_str());
-    if (nRead > 0) {
-        std::wstring all(monBuf, nRead);
+    DWORD nMonRead = GetPrivateProfileStringW(L"ShuBean", L"EnabledMonitors", L"", monBuf,
+                                              static_cast<DWORD>(std::size(monBuf)), path.c_str());
+    if (nMonRead > 0) {
+        std::wstring all(monBuf, nMonRead);
         size_t pos = 0;
         while (pos < all.size()) {
             size_t comma = all.find(L',', pos);
@@ -212,6 +418,7 @@ void loadConfig(AppConfig& cfg, const std::wstring& path) {
             pos = comma + 1;
         }
     }
+    reloadWhitelistFromIni(cfg, path);
 }
 
 // Lightweight wide-string formatting helpers (avoids pulling ~15 KB of wide-printf CRT tables into the GUI binary!)
@@ -264,29 +471,43 @@ struct WBuf {
     }
 };
 
-void saveConfig(const AppConfig& cfg, const std::wstring& path) {
+bool saveConfig(const AppConfig& cfg, const std::wstring& path) {
+    bool ok = true;
     auto writeInt = [&](const wchar_t* key, int val) {
         wchar_t buf[32];
         WBuf wb(buf, std::size(buf));
         wb.appendInt(val);
-        WritePrivateProfileStringW(L"ShuBean", key, buf, path.c_str());
+        if (!WritePrivateProfileStringW(L"ShuBean", key, buf, path.c_str())) ok = false;
     };
     writeInt(L"BeanId", cfg.beanId);
-    writeInt(L"SizePreset", cfg.sizePreset);
+    writeInt(L"SizePct", cfg.sizePct);
+    writeInt(L"BehaviorMode", cfg.behaviorMode);
+    writeInt(L"FollowDistPx", cfg.followDistPx);
+    writeInt(L"NormalOpacityPct", cfg.normalOpacityPct);
+    // Write coordinate pair BEFORE validity marker so a partial write can never publish stale/missing coords!
+    if (cfg.hasStationaryPos) {
+        writeInt(L"StationaryX", cfg.stationaryX);
+        writeInt(L"StationaryY", cfg.stationaryY);
+    }
+    writeInt(L"HasStationaryPos", cfg.hasStationaryPos ? 1 : 0);
     writeInt(L"TextOpacityPct", cfg.textOpacityPct);
     writeInt(L"FpsCap", cfg.fpsCap);
     writeInt(L"SpeedMode", cfg.speedMode);
     writeInt(L"StickerBorder", cfg.stickerBorder ? 1 : 0);
-    writeInt(L"GameSilence", cfg.gameSilence ? 1 : 0);
+    writeInt(L"GameSilence", cfg.silenceMode);
     writeInt(L"HideInCapture", cfg.hideInCapture ? 1 : 0);
     writeInt(L"DisplayAllMonitors", cfg.displayAllMonitors ? 1 : 0);
-
-    std::wstring joined;
-    for (size_t i = 0; i < cfg.enabledMonitors.size(); ++i) {
-        if (i > 0) joined.push_back(L',');
-        joined += cfg.enabledMonitors[i];
+    {
+        std::wstring joined;
+        for (size_t i = 0; i < cfg.enabledMonitors.size(); ++i) {
+            if (i > 0) joined.push_back(L',');
+            joined += cfg.enabledMonitors[i];
+        }
+        if (!WritePrivateProfileStringW(L"ShuBean", L"EnabledMonitors", joined.c_str(), path.c_str())) ok = false;
     }
-    WritePrivateProfileStringW(L"ShuBean", L"EnabledMonitors", joined.c_str(), path.c_str());
+    // Note: Whitelist and FirstRunTipShown are persisted only by their dedicated handlers so external edits to
+    // preferences.ini are never silently overwritten when toggling FPS/size/bean!
+    return ok;
 }
 
 BOOL CALLBACK enumMonitorProc(HMONITOR hMon, HDC, LPRECT, LPARAM dwData) {
@@ -350,7 +571,6 @@ bool isCursorOnAllowedMonitor(AppState& app, POINT pt) {
             return isMonitorEnabled(app.cfg, m.deviceName);
         }
     }
-    // Fallback for cursor right on a monitor seam
     HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof(mi);
@@ -360,10 +580,9 @@ bool isCursorOnAllowedMonitor(AppState& app, POINT pt) {
     return false;
 }
 
-int presetLogicalSize(int preset) {
-    if (preset == 0) return 156;
-    if (preset == 2) return 256;
-    return 204;
+int logicalSizeFromPct(int sizePct) {
+    int clamped = std::clamp(sizePct, MIN_SIZE_PCT, MAX_SIZE_PCT);
+    return static_cast<int>(std::lround(BASE_LOGICAL_SIZE * (clamped / 100.0)));
 }
 
 float getDpiForPoint(int x, int y) {
@@ -382,6 +601,40 @@ float getDpiForPoint(int x, int y) {
         }
     }
     return 1.0f;
+}
+
+shu::WorkBounds getWorkBoundsForPoint(int x, int y, int pixSize) {
+    shu::WorkBounds wb;
+    POINT pt{x, y};
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        return wb;
+    }
+    const RECT& wa = mi.rcWork;
+    const float padL = pixSize * 0.38f;
+    const float padR = pixSize * 0.38f;
+    const float padT = pixSize * 0.62f; // Covers upper Sleep Zzz extent (~0.612*pixSize) even at 510px (250%)
+    const float padB = pixSize * 0.22f;
+    wb.minX = static_cast<float>(wa.left) + padL;
+    wb.maxX = static_cast<float>(wa.right) - padR;
+    wb.minY = static_cast<float>(wa.top) + padT;
+    wb.maxY = static_cast<float>(wa.bottom) - padB;
+    if (wb.minX > wb.maxX) {
+        float mid = 0.5f * (static_cast<float>(wa.left) + static_cast<float>(wa.right));
+        wb.minX = wb.maxX = mid;
+    }
+    if (wb.minY > wb.maxY) {
+        float mid = 0.5f * (static_cast<float>(wa.top) + static_cast<float>(wa.bottom));
+        wb.minY = wb.maxY = mid;
+    }
+    wb.valid = true;
+    return wb;
+}
+
+int computePixSize(const AppConfig& cfg, float dpi) {
+    return std::clamp(static_cast<int>(std::lround(logicalSizeFromPct(cfg.sizePct) * dpi)), 80, 520);
 }
 
 void destroySurface(AppState& app) {
@@ -444,6 +697,8 @@ bool ensureSurface(AppState& app, int w, int h, bool forceRecreate = false) {
     app.dibBits = static_cast<uint8_t*>(bits);
     app.bufW = w;
     app.bufH = h;
+    ++app.surfaceGen;
+    app.lastPresented = false;
     return true;
 }
 
@@ -532,61 +787,498 @@ void setDefaultTrayTip(NOTIFYICONDATAW& nid, int beanId) {
         : L"龙泡泡桌面指针 (黍泡泡 · 双击暂停 / 右键菜单)");
 }
 
+bool parseSizePctText(const wchar_t* s, int& outPct) {
+    if (!s) return false;
+    while (*s == L' ' || *s == L'\t') ++s;
+    if (*s < L'0' || *s > L'9') return false;
+    int val = 0;
+    while (*s >= L'0' && *s <= L'9') {
+        val = val * 10 + (*s - L'0');
+        if (val > 9999) return false;
+        ++s;
+    }
+    while (*s == L' ' || *s == L'\t') ++s;
+    if (*s == L'%') {
+        ++s;
+        while (*s == L' ' || *s == L'\t') ++s;
+    }
+    if (*s != L'\0') return false;
+    if (val < MIN_SIZE_PCT || val > MAX_SIZE_PCT) return false;
+    outPct = val;
+    return true;
+}
+
+void setSizeDlgEditInt(AppState& app, int pct) {
+    if (!app.sizeDlgEdit || !IsWindow(app.sizeDlgEdit)) return;
+    wchar_t buf[16];
+    WBuf wb(buf, std::size(buf));
+    wb.appendInt(pct);
+    app.sizeDlgUpdating = true;
+    SetWindowTextW(app.sizeDlgEdit, buf);
+    app.sizeDlgUpdating = false;
+}
+
+void setSizeDlgHint(AppState& app, const wchar_t* text, bool isError) {
+    app.sizeDlgHintErr = isError;
+    if (app.sizeDlgHint && IsWindow(app.sizeDlgHint)) {
+        SetWindowTextW(app.sizeDlgHint, text);
+        InvalidateRect(app.sizeDlgHint, nullptr, TRUE);
+    }
+}
+
+void adjustWindowRectForDpiCompat(RECT* rc, DWORD style, DWORD exStyle, UINT dpiVal) {
+    using AdjustForDpiFn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static auto fn = []() -> AdjustForDpiFn {
+        HMODULE mod = GetModuleHandleW(L"user32.dll");
+        return mod ? reinterpret_cast<AdjustForDpiFn>(GetProcAddress(mod, "AdjustWindowRectExForDpi")) : nullptr;
+    }();
+    if (fn && fn(rc, style, FALSE, exStyle, dpiVal)) return;
+    AdjustWindowRectEx(rc, style, FALSE, exStyle);
+}
+
+HFONT createDialogFontForDpi(UINT dpiVal) {
+    return CreateFontW(-MulDiv(9, static_cast<int>(dpiVal), 72),
+                       0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+}
+
+void layoutSizeDialogControls(HWND dlg, HFONT font, UINT dpiVal) {
+    float scale = static_cast<float>(dpiVal) / 96.0f;
+    auto S = [scale](int px) -> int {
+        return static_cast<int>(std::lround(px * scale));
+    };
+    struct CtrlLayout { int id; int x, y, w, h; };
+    const CtrlLayout items[] = {
+        {IDC_SIZE_PROMPT,  16,  14, 284, 20},
+        {IDC_SIZE_EDIT,    16,  40,  96, 26},
+        {IDC_SIZE_UNIT,   118,  44, 186, 20},
+        {IDC_SIZE_HINT,    16,  73, 284, 20},
+        {IDOK,             82, 100,  68, 26},
+        {IDC_SIZE_APPLY,  156, 100,  68, 26},
+        {IDCANCEL,        230, 100,  68, 26},
+    };
+    for (const auto& it : items) {
+        HWND c = GetDlgItem(dlg, it.id);
+        if (!c) continue;
+        if (font) SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+        MoveWindow(c, S(it.x), S(it.y), S(it.w), S(it.h), TRUE);
+    }
+    InvalidateRect(dlg, nullptr, TRUE);
+}
+
+bool applySizePctFromDialog(AppState& app, bool closeOnSuccess) {
+    if (!app.sizeDlgEdit || !IsWindow(app.sizeDlgEdit)) return false;
+    wchar_t buf[32]{};
+    GetWindowTextW(app.sizeDlgEdit, buf, static_cast<int>(std::size(buf)));
+    int pct = 0;
+    if (!parseSizePctText(buf, pct)) {
+        setSizeDlgHint(app, L"请输入40-250之间的整数", true);
+        MessageBeep(MB_ICONWARNING);
+        SetFocus(app.sizeDlgEdit);
+        SendMessageW(app.sizeDlgEdit, EM_SETSEL, 0, -1);
+        return false;
+    }
+    app.cfg.sizePct = pct;
+    bool saved = saveConfig(app.cfg, app.configPath);
+    if (!saved) {
+        setSizeDlgHint(app, L"已生效(配置写入失败，请检查目录权限)", true);
+        return true;
+    }
+    if (closeOnSuccess) {
+        if (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd)) {
+            DestroyWindow(app.sizeDlgHwnd);
+        }
+    } else {
+        wchar_t msgBuf[64];
+        WBuf mb(msgBuf, std::size(msgBuf));
+        mb.append(L"已应用：");
+        mb.appendInt(pct);
+        mb.append(L"%(实时生效)");
+        setSizeDlgHint(app, msgBuf, false);
+    }
+    return true;
+}
+
+LRESULT CALLBACK sizeDlgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (!g_app) return DefWindowProcW(hwnd, msg, wp, lp);
+    auto& app = *g_app;
+    switch (msg) {
+        case DM_GETDEFID:
+            return (DC_HASDEFID << 16) | IDOK;
+        case WM_ACTIVATE:
+            if (LOWORD(wp) != WA_INACTIVE && app.sizeDlgEdit && IsWindow(app.sizeDlgEdit)) {
+                HWND focused = GetFocus();
+                if (!focused || (focused != hwnd && !IsChild(hwnd, focused))) {
+                    SetFocus(app.sizeDlgEdit);
+                }
+            }
+            return 0;
+        case WM_DPICHANGED: {
+            UINT newDpi = HIWORD(wp);
+            if (newDpi < 48 || newDpi > 480) newDpi = 96;
+            const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+            if (suggested) {
+                SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                             suggested->right - suggested->left, suggested->bottom - suggested->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            HFONT newFont = createDialogFontForDpi(newDpi);
+            HFONT oldFont = app.sizeDlgFont;
+            if (newFont) app.sizeDlgFont = newFont;
+            layoutSizeDialogControls(hwnd, app.sizeDlgFont, newDpi);
+            if (newFont && oldFont) DeleteObject(oldFont);
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wp);
+            HWND ctrl = reinterpret_cast<HWND>(lp);
+            SetBkMode(hdc, TRANSPARENT);
+            if (ctrl == app.sizeDlgHint && app.sizeDlgHintErr) {
+                SetTextColor(hdc, RGB(196, 43, 28));
+            } else {
+                SetTextColor(hdc, GetSysColor(COLOR_WINDOWTEXT));
+            }
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        case WM_COMMAND: {
+            WORD id = LOWORD(wp);
+            WORD code = HIWORD(wp);
+            if (id == IDOK && (code == BN_CLICKED || code == 0)) {
+                applySizePctFromDialog(app, true);
+                return 0;
+            }
+            if (id == IDC_SIZE_APPLY && code == BN_CLICKED) {
+                applySizePctFromDialog(app, false);
+                return 0;
+            }
+            if (id == IDCANCEL && (code == BN_CLICKED || code == 0)) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == IDC_SIZE_EDIT && code == EN_CHANGE && !app.sizeDlgUpdating) {
+                setSizeDlgHint(app, L"支持40%-250%，按Enter确认/Esc取消", false);
+                return 0;
+            }
+            break;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_NCDESTROY:
+            if (app.sizeDlgHwnd == hwnd) {
+                app.sizeDlgHwnd = nullptr;
+                app.sizeDlgEdit = nullptr;
+                app.sizeDlgHint = nullptr;
+                app.sizeDlgHintErr = false;
+                app.sizeDlgUpdating = false;
+                if (app.sizeDlgFont) {
+                    DeleteObject(app.sizeDlgFont);
+                    app.sizeDlgFont = nullptr;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void showCustomSizeDialog(AppState& app) {
+    if (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd)) {
+        // Bring existing dialog forward without discarding pending text the user is typing!
+        ShowWindow(app.sizeDlgHwnd, SW_RESTORE);
+        SetForegroundWindow(app.sizeDlgHwnd);
+        if (app.sizeDlgEdit && IsWindow(app.sizeDlgEdit)) {
+            SetFocus(app.sizeDlgEdit);
+        }
+        return;
+    }
+
+    HINSTANCE hInst = GetModuleHandleW(nullptr);
+    static bool s_classRegistered = false;
+    if (!s_classRegistered) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = sizeDlgWndProc;
+        wc.hInstance = hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.lpszClassName = L"ShuBeanSizeDlgClass";
+        if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            s_classRegistered = true;
+        }
+    }
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    float dlgDpi = getDpiForPoint(pt.x, pt.y);
+    UINT dpiVal = static_cast<UINT>(std::clamp<int>(static_cast<int>(std::lround(96.0f * dlgDpi)), 48, 480));
+    auto S = [dpiVal](int px) -> int {
+        return static_cast<int>(std::lround(px * (static_cast<float>(dpiVal) / 96.0f)));
+    };
+
+    const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
+    const DWORD exStyle = WS_EX_TOPMOST | WS_EX_DLGMODALFRAME;
+    RECT wr{0, 0, S(316), S(138)};
+    adjustWindowRectForDpiCompat(&wr, style, exStyle, dpiVal);
+    const int ww = wr.right - wr.left;
+    const int wh = wr.bottom - wr.top;
+
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    int wx = pt.x - ww / 2;
+    int wy = pt.y - wh / 2;
+    if (GetMonitorInfoW(mon, &mi)) {
+        const RECT& wa = mi.rcWork;
+        wx = (wa.left + wa.right - ww) / 2;
+        wy = (wa.top + wa.bottom - wh) / 2;
+        wx = std::clamp(wx, static_cast<int>(wa.left), std::max<int>(wa.left, wa.right - ww));
+        wy = std::clamp(wy, static_cast<int>(wa.top),  std::max<int>(wa.top,  wa.bottom - wh));
+    }
+
+    HFONT font = createDialogFontForDpi(dpiVal);
+
+    HWND dlg = CreateWindowExW(exStyle, L"ShuBeanSizeDlgClass", L"自定义龙泡泡尺寸",
+                               style, wx, wy, ww, wh, nullptr, nullptr, hInst, nullptr);
+    if (!dlg) {
+        if (font) DeleteObject(font);
+        return;
+    }
+
+    app.sizeDlgHwnd = dlg;
+    app.sizeDlgFont = font;
+    app.sizeDlgHintErr = false;
+
+    CreateWindowExW(0, L"STATIC", L"请输入尺寸百分比(40%-250%)：",
+                    WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_SIZE_PROMPT)), hInst, nullptr);
+    HWND hEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_SIZE_EDIT)), hInst, nullptr);
+    CreateWindowExW(0, L"STATIC", L"% (默认100%，推荐60%-180%)",
+                    WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_SIZE_UNIT)), hInst, nullptr);
+    HWND hHint = CreateWindowExW(0, L"STATIC", L"支持40%-250%，按Enter确认/Esc取消",
+                    WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_SIZE_HINT)), hInst, nullptr);
+    CreateWindowExW(0, L"BUTTON", L"确定",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDOK)), hInst, nullptr);
+    CreateWindowExW(0, L"BUTTON", L"应用",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_SIZE_APPLY)), hInst, nullptr);
+    CreateWindowExW(0, L"BUTTON", L"取消",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
+                    dlg, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDCANCEL)), hInst, nullptr);
+
+    layoutSizeDialogControls(dlg, font, dpiVal);
+
+    app.sizeDlgEdit = hEdit;
+    app.sizeDlgHint = hHint;
+    if (hEdit) {
+        SendMessageW(hEdit, EM_SETLIMITTEXT, 16, 0);
+        setSizeDlgEditInt(app, app.cfg.sizePct);
+    }
+
+    SetForegroundWindow(dlg);
+    if (hEdit) {
+        SetFocus(hEdit);
+        SendMessageW(hEdit, EM_SETSEL, 0, -1);
+    }
+}
+
+void cancelPlacePick(AppState& app, bool restorePrev) {
+    if (!app.placePickActive) return;
+    app.placePickActive = false;
+    app.mouse.pickEventPending = false;
+    if (restorePrev) {
+        app.cfg.paused = app.placePickPrevPaused;
+        app.cfg.behaviorMode = app.placePickPrevMode;
+        if (app.cfg.behaviorMode == 2) {
+            app.controller.setPosition(app.placePickPrevX, app.placePickPrevY);
+        }
+        float curDpi = getDpiForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                      static_cast<int>(std::floor(app.controller.posY)));
+        shu::WorkBounds wb = getWorkBoundsForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                                   static_cast<int>(std::floor(app.controller.posY)),
+                                                   computePixSize(app.cfg, curDpi));
+        app.controller.onBehaviorModeChanged(static_cast<shu::BehaviorMode>(app.cfg.behaviorMode), wb);
+        app.dpiDirty = true;
+    }
+    setDefaultTrayTip(app.nid, app.cfg.beanId);
+    if (app.shell) app.shell->updateTrayTip(app.nid.szTip);
+}
+
 void showTrayMenu(AppState& app) {
+    if (app.menuOpen) return;
+    app.menuOpen = true;
+    cancelPlacePick(app, true);
+
     HMENU hMenu = CreatePopupMenu();
 
     HMENU hBean = CreatePopupMenu();
-    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 0 ? MF_CHECKED : 0), CMD_BEAN_SHU,  L"黍泡泡 (Shu Bean)");
-    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 1 ? MF_CHECKED : 0), CMD_BEAN_NIAN, L"年泡泡 (Nian Bean)");
+    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 0 ? MF_CHECKED : 0), CMD_BEAN_SHU,  L"黍泡泡(Shu Bean)");
+    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 1 ? MF_CHECKED : 0), CMD_BEAN_NIAN, L"年泡泡(Nian Bean)");
 
+    HMENU hMode = CreatePopupMenu();
+    AppendMenuW(hMode, MF_STRING | (app.cfg.behaviorMode == 0 ? MF_CHECKED : 0), CMD_MODE_FOLLOW, L"跟随鼠标(默认)");
+    AppendMenuW(hMode, MF_STRING | (app.cfg.behaviorMode == 1 ? MF_CHECKED : 0), CMD_MODE_ROAM,   L"自由散步(桌面漫游·不挡鼠标)");
+    AppendMenuW(hMode, MF_STRING | (app.cfg.behaviorMode == 2 ? MF_CHECKED : 0), CMD_MODE_STATIC, L"站着不动(原地停驻)");
+    AppendMenuW(hMode, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMode, MF_STRING | (app.rawInputRegistered ? 0 : MF_GRAYED), CMD_PLACE_PICK, L"点击桌面指定停靠点(左键放置)...");
+    AppendMenuW(hMode, MF_STRING, CMD_DOCK_BR,    L"停靠到屏幕右下角");
+    AppendMenuW(hMode, MF_STRING, CMD_DOCK_BL,    L"停靠到屏幕左下角");
+    AppendMenuW(hMode, MF_STRING, CMD_DOCK_TR,    L"停靠到屏幕右上角");
+    AppendMenuW(hMode, MF_STRING, CMD_DOCK_TL,    L"停靠到屏幕左上角");
+
+    HMENU hDist = CreatePopupMenu();
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx ==  36 ? MF_CHECKED : 0), CMD_DIST_36,  L"贴身(36px)");
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx ==  56 ? MF_CHECKED : 0), CMD_DIST_56,  L"标准(56px·默认)");
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx == 100 ? MF_CHECKED : 0), CMD_DIST_100, L"稍远(100px·自动避让光标)");
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx == 160 ? MF_CHECKED : 0), CMD_DIST_160, L"较远(160px·自动避让光标)");
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx == 240 ? MF_CHECKED : 0), CMD_DIST_240, L"远离(240px·自动避让光标)");
+    AppendMenuW(hDist, MF_STRING | (app.cfg.followDistPx == 340 ? MF_CHECKED : 0), CMD_DIST_340, L"超远(340px·自动避让光标)");
+
+    const bool isPresetSize = (app.cfg.sizePct == 75 || app.cfg.sizePct == 100 ||
+                               app.cfg.sizePct == 125 || app.cfg.sizePct == 150);
     HMENU hSize = CreatePopupMenu();
-    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePreset == 0 ? MF_CHECKED : 0), CMD_SIZE_S, L"小 (Small)");
-    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePreset == 1 ? MF_CHECKED : 0), CMD_SIZE_M, L"中 (Medium)");
-    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePreset == 2 ? MF_CHECKED : 0), CMD_SIZE_L, L"大 (Large)");
+    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePct ==  75 ? MF_CHECKED : 0), CMD_SIZE_75,  L"75%(小)");
+    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePct == 100 ? MF_CHECKED : 0), CMD_SIZE_100, L"100%(中·默认)");
+    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePct == 125 ? MF_CHECKED : 0), CMD_SIZE_125, L"125%(大)");
+    AppendMenuW(hSize, MF_STRING | (app.cfg.sizePct == 150 ? MF_CHECKED : 0), CMD_SIZE_150, L"150%(特大)");
+    AppendMenuW(hSize, MF_SEPARATOR, 0, nullptr);
+    wchar_t customSizeItem[64];
+    WBuf csi(customSizeItem, std::size(customSizeItem));
+    if (!isPresetSize) {
+        csi.append(L"自定义百分比(当前");
+        csi.appendInt(app.cfg.sizePct);
+        csi.append(L"%)...");
+    } else {
+        csi.append(L"自定义百分比...");
+    }
+    AppendMenuW(hSize, MF_STRING | (!isPresetSize ? MF_CHECKED : 0), CMD_SIZE_CUSTOM, customSizeItem);
+
+    HMENU hNormOp = CreatePopupMenu();
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct == 100 ? MF_CHECKED : 0), CMD_NORM_OP_100, L"100%(完全不透明·默认)");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  85 ? MF_CHECKED : 0), CMD_NORM_OP_85,  L"85%");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  70 ? MF_CHECKED : 0), CMD_NORM_OP_70,  L"70%");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  55 ? MF_CHECKED : 0), CMD_NORM_OP_55,  L"55%");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  40 ? MF_CHECKED : 0), CMD_NORM_OP_40,  L"40%");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  25 ? MF_CHECKED : 0), CMD_NORM_OP_25,  L"25%");
+    AppendMenuW(hNormOp, MF_STRING | (app.cfg.normalOpacityPct ==  15 ? MF_CHECKED : 0), CMD_NORM_OP_15,  L"15%");
 
     HMENU hTextOp = CreatePopupMenu();
-    AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct == 100 ? MF_CHECKED : 0), CMD_TEXT_PCT_100, L"关闭 (100% 不透明)");
+    AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct == 100 ? MF_CHECKED : 0), CMD_TEXT_PCT_100, L"关闭(100%不透明)");
     AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  80 ? MF_CHECKED : 0), CMD_TEXT_PCT_80,  L"80%");
     AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  60 ? MF_CHECKED : 0), CMD_TEXT_PCT_60,  L"60%");
-    AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  40 ? MF_CHECKED : 0), CMD_TEXT_PCT_40,  L"40% (默认)");
+    AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  40 ? MF_CHECKED : 0), CMD_TEXT_PCT_40,  L"40%(默认)");
     AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  25 ? MF_CHECKED : 0), CMD_TEXT_PCT_25,  L"25%");
     AppendMenuW(hTextOp, MF_STRING | (app.cfg.textOpacityPct ==  15 ? MF_CHECKED : 0), CMD_TEXT_PCT_15,  L"15%");
 
     HMENU hFps = CreatePopupMenu();
-    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap == 120 ? MF_CHECKED : 0), CMD_FPS_120, L"120 FPS (高刷丝滑)");
-    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap ==  60 ? MF_CHECKED : 0), CMD_FPS_60,  L"60 FPS (默认)");
-    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap ==  30 ? MF_CHECKED : 0), CMD_FPS_30,  L"30 FPS (省电)");
+    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap == 120 ? MF_CHECKED : 0), CMD_FPS_120, L"120FPS(高刷丝滑)");
+    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap ==  60 ? MF_CHECKED : 0), CMD_FPS_60,  L"60FPS(默认)");
+    AppendMenuW(hFps, MF_STRING | (app.cfg.fpsCap ==  30 ? MF_CHECKED : 0), CMD_FPS_30,  L"30FPS(省电)");
 
     HMENU hSpeed = CreatePopupMenu();
-    AppendMenuW(hSpeed, MF_STRING | (app.cfg.speedMode == 1 ? MF_CHECKED : 0), CMD_SPEED_TURBO,  L"涡轮加速 (按时间平滑加速 · 默认)");
-    AppendMenuW(hSpeed, MF_STRING | (app.cfg.speedMode == 0 ? MF_CHECKED : 0), CMD_SPEED_NORMAL, L"原速 (温和慢跑)");
+    AppendMenuW(hSpeed, MF_STRING | (app.cfg.speedMode == 1 ? MF_CHECKED : 0), CMD_SPEED_TURBO,  L"涡轮加速(按时间平滑加速·默认)");
+    AppendMenuW(hSpeed, MF_STRING | (app.cfg.speedMode == 0 ? MF_CHECKED : 0), CMD_SPEED_NORMAL, L"原速(温和慢跑)");
+
+    HMENU hSilence = CreatePopupMenu();
+    AppendMenuW(hSilence, MF_STRING | (app.cfg.silenceMode == 1 ? MF_CHECKED : 0), CMD_SILENCE_GAMES, L"仅游戏/锁鼠时隐藏(默认·不误伤浏览器/IDE/播放器)");
+    AppendMenuW(hSilence, MF_STRING | (app.cfg.silenceMode == 2 ? MF_CHECKED : 0), CMD_SILENCE_ALL,   L"所有全屏应用都隐藏(含F11视频/PPT)");
+    AppendMenuW(hSilence, MF_STRING | (app.cfg.silenceMode == 0 ? MF_CHECKED : 0), CMD_SILENCE_OFF,   L"关闭自动隐藏(始终显示)");
+    AppendMenuW(hSilence, MF_SEPARATOR, 0, nullptr);
+    app.pendingLastSilenced = app.shell ? app.shell->lastSilencedProcess() : std::wstring{};
+    if (!app.pendingLastSilenced.empty() && !whitelistContains(app.cfg.whitelist, app.pendingLastSilenced)) {
+        wchar_t addLabel[128];
+        WBuf ab(addLabel, std::size(addLabel));
+        ab.append(L"放行上次隐藏的程序(");
+        ab.append(app.pendingLastSilenced.c_str());
+        ab.append(L")");
+        AppendMenuW(hSilence, MF_STRING, CMD_WL_ADD_LAST, addLabel);
+    }
+    AppendMenuW(hSilence, MF_STRING, CMD_WL_OPEN_INI, L"编辑白名单(preferences.ini)...");
+    AppendMenuW(hSilence, MF_STRING, CMD_WL_RELOAD,   L"重新加载白名单");
+    if (!app.cfg.whitelist.empty()) {
+        wchar_t clrLabel[64];
+        WBuf cb(clrLabel, std::size(clrLabel));
+        cb.append(L"清空白名单(当前");
+        cb.appendInt(static_cast<long long>(app.cfg.whitelist.size()));
+        cb.append(L"项)");
+        AppendMenuW(hSilence, MF_STRING, CMD_WL_CLEAR, clrLabel);
+    }
 
     HMENU hDemo = CreatePopupMenu();
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_HAPPY, L"开心蹦跳 (^ ^)");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_LONG,  L"经典拉长豆 (Long Bean)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_HAPPY, L"开心蹦跳(^ ^)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_LONG,  L"经典拉长豆(Long Bean)");
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_NOD,   L"点头嗯。");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SHOCK, L"惊吓炸毛 (O O)");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  app.cfg.beanId == 1 ? L"喷火冲刺 (Zoomie)" : L"彩虹冲刺 (Zoomie)");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SLEEP, L"慢慢犯困入睡 (过渡演示)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SHOCK, L"惊吓炸毛(O O)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  app.cfg.beanId == 1 ? L"喷火冲刺(Zoomie)" : L"彩虹冲刺(Zoomie)");
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SLEEP, L"慢慢犯困入睡(过渡演示)");
+
+    wchar_t modeLabel[64];
+    WBuf mb(modeLabel, std::size(modeLabel));
+    mb.append(L"活动模式(");
+    mb.append(app.cfg.behaviorMode == 1 ? L"自由散步" : (app.cfg.behaviorMode == 2 ? L"站着不动" : L"跟随鼠标"));
+    mb.append(L")");
+
+    wchar_t distLabel[48];
+    WBuf db(distLabel, std::size(distLabel));
+    db.append(L"与鼠标距离(");
+    db.appendInt(app.cfg.followDistPx);
+    db.append(L"px)");
+
+    wchar_t normOpLabel[64];
+    WBuf nb(normOpLabel, std::size(normOpLabel));
+    nb.append(L"常态透明度(");
+    nb.appendInt(app.cfg.normalOpacityPct);
+    nb.append(L"%)");
+
+    wchar_t sizeLabel[64];
+    WBuf sb(sizeLabel, std::size(sizeLabel));
+    sb.append(L"龙泡泡尺寸(");
+    sb.appendInt(app.cfg.sizePct);
+    sb.append(L"%)");
+
+    wchar_t fpsLabel[48];
+    WBuf fb(fpsLabel, std::size(fpsLabel));
+    fb.append(L"刷新率上限(");
+    fb.appendInt(app.cfg.fpsCap);
+    fb.append(L"FPS)");
+
+    wchar_t silenceLabel[80];
+    WBuf slb(silenceLabel, std::size(silenceLabel));
+    slb.append(L"全屏/游戏静默(");
+    slb.append(app.cfg.silenceMode == 0 ? L"已关闭" : (app.cfg.silenceMode == 2 ? L"所有全屏" : L"仅游戏"));
+    if (!app.cfg.whitelist.empty()) {
+        slb.append(L"·白名单");
+        slb.appendInt(static_cast<long long>(app.cfg.whitelist.size()));
+    }
+    slb.append(L")");
 
     wchar_t textOpLabel[64];
     WBuf opBuf(textOpLabel, std::size(textOpLabel));
     if (app.cfg.textOpacityPct >= 100) {
-        opBuf.append(L"选字/输入时透明度 (已关闭)");
+        opBuf.append(L"选字/输入时透明度(已关闭)");
     } else {
-        opBuf.append(L"选字/输入时透明度 (");
+        opBuf.append(L"选字/输入时透明度(");
         opBuf.appendInt(app.cfg.textOpacityPct);
         opBuf.append(L"%)");
     }
 
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),   app.cfg.beanId == 1 ? L"龙泡泡形象 (年泡泡)" : L"龙泡泡形象 (黍泡泡)");
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSize),   L"龙泡泡尺寸");
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSpeed),  app.cfg.speedMode == 1 ? L"追逐速度 (涡轮加速)" : L"追逐速度 (原速)");
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFps),    L"刷新率上限");
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hTextOp), textOpLabel);
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDemo),   L"动作演示 (中键=拉长豆)");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),    app.cfg.beanId == 1 ? L"龙泡泡形象(年泡泡)" : L"龙泡泡形象(黍泡泡)");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hMode),    modeLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDist),    distLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSize),    sizeLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSpeed),   app.cfg.speedMode == 1 ? L"追逐速度(涡轮加速)" : L"追逐速度(原速)");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFps),     fpsLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hNormOp),  normOpLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hTextOp),  textOpLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSilence), silenceLabel);
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDemo),    L"动作演示(中键=拉长豆)");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-
+    AppendMenuW(hMenu, MF_STRING | (app.cfg.stickerBorder ? MF_CHECKED : 0), CMD_STICKER,      L"贴纸白边");
     // 多显示器规则：全部显示 / 部分显示（二级菜单支持多选）
     refreshMonitors(app);
     HMENU hPartialMon = CreatePopupMenu();
@@ -637,8 +1329,6 @@ void showTrayMenu(AppState& app) {
     AppendMenuW(hMenu, MF_POPUP | (!app.cfg.displayAllMonitors ? MF_CHECKED : 0),
                 reinterpret_cast<UINT_PTR>(hPartialMon), partialLabel);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING | (app.cfg.stickerBorder ? MF_CHECKED : 0), CMD_STICKER,      L"贴纸白边");
-    AppendMenuW(hMenu, MF_STRING | (app.cfg.gameSilence   ? MF_CHECKED : 0), CMD_GAME_SILENCE, L"全屏/游戏自动静默");
     AppendMenuW(hMenu, MF_STRING | (app.cfg.hideInCapture ? MF_CHECKED : 0), CMD_HIDE_CAPTURE, L"截图/录屏时隐身");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"作者：Bilibili@Enys型量产机器人10021号");
@@ -653,6 +1343,7 @@ void showTrayMenu(AppState& app) {
     TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, app.inputHwnd, nullptr);
     PostMessageW(app.inputHwnd, WM_NULL, 0, 0);
     DestroyMenu(hMenu);
+    app.menuOpen = false;
 }
 
 LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -662,6 +1353,11 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // Recover tray icon immediately if Explorer restarts or finishes shell initialization after launch!
     if (app.wmTaskbarCreated != 0 && msg == app.wmTaskbarCreated) {
         if (app.shell) app.shell->registerTray(app.nid);
+        return 0;
+    }
+    // Re-launching ShuBeanCursorDesktop.exe while already running opens the tray settings menu right at cursor!
+    if (app.wmShowSettings != 0 && msg == app.wmShowSettings) {
+        showTrayMenu(app);
         return 0;
     }
 
@@ -679,13 +1375,34 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                     if (raw->header.dwType == RIM_TYPEMOUSE) {
                         USHORT f = raw->data.mouse.usButtonFlags;
-                        if (f & RI_MOUSE_LEFT_BUTTON_DOWN)   { app.mouse.leftDown = true; app.mouse.leftClicked = true; }
-                        if (f & RI_MOUSE_LEFT_BUTTON_UP)     { app.mouse.leftDown = false; }
-                        if (f & RI_MOUSE_RIGHT_BUTTON_DOWN)  { app.mouse.rightClicked = true; }
-                        if (f & RI_MOUSE_MIDDLE_BUTTON_DOWN) { app.mouse.middleClicked = true; }
-                        if (f & RI_MOUSE_WHEEL) {
-                            SHORT delta = static_cast<SHORT>(raw->data.mouse.usButtonData);
-                            app.mouse.scrollDelta += static_cast<float>(delta) / 120.0f;
+                        if (f & RI_MOUSE_LEFT_BUTTON_DOWN)   { app.mouse.leftDown = true; }
+                        if (f & RI_MOUSE_LEFT_BUTTON_UP) {
+                            app.mouse.leftDown = false;
+                            if (app.placePickActive && app.placePickWaitRelease) {
+                                app.placePickWaitRelease = false;
+                            }
+                        }
+                        // Suppress reaction edges while tray popup menu is open so menu clicks never trigger pet jumps!
+                        if (!app.menuOpen) {
+                            if (app.placePickActive && !app.placePickWaitRelease && !app.mouse.pickEventPending) {
+                                if (f & RI_MOUSE_LEFT_BUTTON_DOWN) {
+                                    GetCursorPos(&app.mouse.pickEventPt);
+                                    app.mouse.pickEventIsLeft = true;
+                                    app.mouse.pickEventPending = true;
+                                } else if (f & RI_MOUSE_RIGHT_BUTTON_DOWN) {
+                                    GetCursorPos(&app.mouse.pickEventPt);
+                                    app.mouse.pickEventIsLeft = false;
+                                    app.mouse.pickEventPending = true;
+                                }
+                            } else {
+                                if (f & RI_MOUSE_LEFT_BUTTON_DOWN)   { app.mouse.leftClicked = true; }
+                                if (f & RI_MOUSE_RIGHT_BUTTON_DOWN)  { app.mouse.rightClicked = true; }
+                                if (f & RI_MOUSE_MIDDLE_BUTTON_DOWN) { app.mouse.middleClicked = true; }
+                                if (f & RI_MOUSE_WHEEL) {
+                                    SHORT delta = static_cast<SHORT>(raw->data.mouse.usButtonData);
+                                    app.mouse.scrollDelta += static_cast<float>(delta) / 120.0f;
+                                }
+                            }
                         }
                     }
                 }
@@ -724,9 +1441,105 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     break;
                 }
-                case CMD_SIZE_S: app.cfg.sizePreset = 0; changed = true; break;
-                case CMD_SIZE_M: app.cfg.sizePreset = 1; changed = true; break;
-                case CMD_SIZE_L: app.cfg.sizePreset = 2; changed = true; break;
+                case CMD_MODE_FOLLOW:
+                case CMD_MODE_ROAM:
+                case CMD_MODE_STATIC: {
+                    cancelPlacePick(app, false);
+                    int nextMode = (LOWORD(wp) == CMD_MODE_ROAM) ? 1 : ((LOWORD(wp) == CMD_MODE_STATIC) ? 2 : 0);
+                    app.cfg.behaviorMode = nextMode;
+                    float curDpi = getDpiForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                                  static_cast<int>(std::floor(app.controller.posY)));
+                    shu::WorkBounds wb = getWorkBoundsForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                                               static_cast<int>(std::floor(app.controller.posY)),
+                                                               computePixSize(app.cfg, curDpi));
+                    app.controller.onBehaviorModeChanged(static_cast<shu::BehaviorMode>(nextMode), wb);
+                    if (nextMode == 2) {
+                        app.cfg.hasStationaryPos = true;
+                        app.cfg.stationaryX = static_cast<int>(std::lround(app.controller.posX));
+                        app.cfg.stationaryY = static_cast<int>(std::lround(app.controller.posY));
+                    }
+                    changed = true;
+                    break;
+                }
+                case CMD_PLACE_PICK: {
+                    if (!app.rawInputRegistered) break;
+                    app.placePickPrevPaused = app.cfg.paused;
+                    app.cfg.paused = false;
+                    app.placePickPrevMode = app.cfg.behaviorMode;
+                    app.placePickPrevX = app.controller.posX;
+                    app.placePickPrevY = app.controller.posY;
+                    app.placePickActive = true;
+                    app.placePickWaitRelease = app.mouse.leftDown;
+                    app.mouse.pickEventPending = false;
+                    app.mouse.leftClicked = false;
+                    app.mouse.rightClicked = false;
+                    WBuf tip(app.nid.szTip, std::size(app.nid.szTip));
+                    tip.append(L"左键点击桌面任意位置停驻龙泡泡(右键取消)");
+                    if (app.shell) app.shell->updateTrayTip(app.nid.szTip);
+                    break;
+                }
+                case CMD_DOCK_BR:
+                case CMD_DOCK_BL:
+                case CMD_DOCK_TR:
+                case CMD_DOCK_TL: {
+                    cancelPlacePick(app, false);
+                    POINT pt{};
+                    GetCursorPos(&pt);
+                    float dockDpi = getDpiForPoint(pt.x, pt.y);
+                    shu::WorkBounds wb = getWorkBoundsForPoint(pt.x, pt.y, computePixSize(app.cfg, dockDpi));
+                    if (wb.valid) {
+                        float padX = 18.0f * dockDpi;
+                        float padTop = 12.0f * dockDpi;
+                        float padBot = 6.0f * dockDpi;
+                        float tx = (LOWORD(wp) == CMD_DOCK_BL || LOWORD(wp) == CMD_DOCK_TL)
+                            ? (wb.minX + padX) : (wb.maxX - padX);
+                        float ty = (LOWORD(wp) == CMD_DOCK_TR || LOWORD(wp) == CMD_DOCK_TL)
+                            ? (wb.minY + padTop) : (wb.maxY - padBot);
+                        tx = shu::clampf(tx, wb.minX, wb.maxX);
+                        ty = shu::clampf(ty, wb.minY, wb.maxY);
+                        app.cfg.behaviorMode = 2;
+                        app.cfg.hasStationaryPos = true;
+                        app.cfg.stationaryX = static_cast<int>(std::lround(tx));
+                        app.cfg.stationaryY = static_cast<int>(std::lround(ty));
+                        app.controller.setPosition(tx, ty);
+                        app.controller.onBehaviorModeChanged(shu::BehaviorMode::Stationary, wb);
+                        app.controller.triggerDemo(shu::ClipId::HappyHop, 1.2f);
+                        app.dpiDirty = true;
+                        changed = true;
+                    }
+                    break;
+                }
+                case CMD_DIST_36:  app.cfg.followDistPx =  36; changed = true; break;
+                case CMD_DIST_56:  app.cfg.followDistPx =  56; changed = true; break;
+                case CMD_DIST_100: app.cfg.followDistPx = 100; changed = true; break;
+                case CMD_DIST_160: app.cfg.followDistPx = 160; changed = true; break;
+                case CMD_DIST_240: app.cfg.followDistPx = 240; changed = true; break;
+                case CMD_DIST_340: app.cfg.followDistPx = 340; changed = true; break;
+
+                case CMD_NORM_OP_100: app.cfg.normalOpacityPct = 100; changed = true; break;
+                case CMD_NORM_OP_85:  app.cfg.normalOpacityPct =  85; changed = true; break;
+                case CMD_NORM_OP_70:  app.cfg.normalOpacityPct =  70; changed = true; break;
+                case CMD_NORM_OP_55:  app.cfg.normalOpacityPct =  55; changed = true; break;
+                case CMD_NORM_OP_40:  app.cfg.normalOpacityPct =  40; changed = true; break;
+                case CMD_NORM_OP_25:  app.cfg.normalOpacityPct =  25; changed = true; break;
+                case CMD_NORM_OP_15:  app.cfg.normalOpacityPct =  15; changed = true; break;
+
+                case CMD_SIZE_75:
+                case CMD_SIZE_100:
+                case CMD_SIZE_125:
+                case CMD_SIZE_150: {
+                    int nextPct = (LOWORD(wp) == CMD_SIZE_75) ? 75
+                                : (LOWORD(wp) == CMD_SIZE_125) ? 125
+                                : (LOWORD(wp) == CMD_SIZE_150) ? 150 : 100;
+                    app.cfg.sizePct = nextPct;
+                    setSizeDlgEditInt(app, nextPct);
+                    setSizeDlgHint(app, L"支持40%-250%，按Enter确认/Esc取消", false);
+                    changed = true;
+                    break;
+                }
+                case CMD_SIZE_CUSTOM:
+                    showCustomSizeDialog(app);
+                    break;
 
                 case CMD_TEXT_PCT_100: app.cfg.textOpacityPct = 100; changed = true; break;
                 case CMD_TEXT_PCT_80:  app.cfg.textOpacityPct =  80; changed = true; break;
@@ -743,10 +1556,58 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case CMD_SPEED_TURBO:  app.cfg.speedMode = 1; changed = true; break;
 
                 case CMD_STICKER:      app.cfg.stickerBorder = !app.cfg.stickerBorder; changed = true; break;
-                case CMD_GAME_SILENCE:
-                    app.cfg.gameSilence = !app.cfg.gameSilence;
-                    if (app.shell) app.shell->setGameSilence(app.cfg.gameSilence);
+                case CMD_SILENCE_OFF:
+                case CMD_SILENCE_GAMES:
+                case CMD_SILENCE_ALL: {
+                    app.cfg.silenceMode = (LOWORD(wp) == CMD_SILENCE_OFF) ? 0
+                                        : (LOWORD(wp) == CMD_SILENCE_ALL ? 2 : 1);
+                    if (app.shell) {
+                        app.shell->setSilenceConfig(static_cast<shu::SilenceMode>(app.cfg.silenceMode), app.cfg.whitelist);
+                    }
                     changed = true;
+                    break;
+                }
+                case CMD_WL_ADD_LAST: {
+                    std::wstring entry = normalizeProcEntry(app.pendingLastSilenced);
+                    if (!entry.empty() && !whitelistContains(app.cfg.whitelist, entry) && app.cfg.whitelist.size() < 64) {
+                        app.cfg.whitelist.push_back(std::move(entry));
+                        saveWhitelist(app.cfg.whitelist, app.configPath);
+                        if (app.shell) {
+                            app.shell->setSilenceConfig(static_cast<shu::SilenceMode>(app.cfg.silenceMode), app.cfg.whitelist);
+                        }
+                    }
+                    break;
+                }
+                case CMD_WL_OPEN_INI: {
+                    // Only seed preferences.ini / Whitelist key if missing so external user edits are NEVER clobbered!
+                    if (GetFileAttributesW(app.configPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                        saveConfig(app.cfg, app.configPath);
+                        saveWhitelist(app.cfg.whitelist, app.configPath);
+                    } else {
+                        wchar_t probe[16]{};
+                        GetPrivateProfileStringW(L"ShuBean", L"Whitelist", L"__ABSENT__", probe,
+                                                 static_cast<DWORD>(std::size(probe)), app.configPath.c_str());
+                        if (std::wcscmp(probe, L"__ABSENT__") == 0) {
+                            saveWhitelist(app.cfg.whitelist, app.configPath);
+                        }
+                    }
+                    ShellExecuteW(nullptr, L"open", app.configPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    break;
+                }
+                case CMD_WL_RELOAD:
+                    reloadWhitelistFromIni(app.cfg, app.configPath);
+                    if (app.shell) {
+                        app.shell->setSilenceConfig(static_cast<shu::SilenceMode>(app.cfg.silenceMode), app.cfg.whitelist);
+                    }
+                    break;
+                case CMD_WL_CLEAR:
+                    if (!app.cfg.whitelist.empty()) {
+                        app.cfg.whitelist.clear();
+                        saveWhitelist(app.cfg.whitelist, app.configPath);
+                        if (app.shell) {
+                            app.shell->setSilenceConfig(static_cast<shu::SilenceMode>(app.cfg.silenceMode), app.cfg.whitelist);
+                        }
+                    }
                     break;
                 case CMD_HIDE_CAPTURE:
                     app.cfg.hideInCapture = !app.cfg.hideInCapture;
@@ -817,7 +1678,7 @@ LRESULT CALLBACK overlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_DISPLAYCHANGE) {
-        // Refresh DPI & monitor list on display topology/scaling change without bypassing monitor-seam hysteresis
+        // Refresh DPI on display topology/scaling change without bypassing monitor-seam hysteresis
         if (g_app) {
             g_app->dpiDirty = true;
             g_app->monitorsDirty = true;
@@ -975,7 +1836,8 @@ int runBenchmark(shu::BeanId bean) {
         ro.stickerBorder = true;
         ro.groundShadow = true;
         ro.enableFx = true;
-        ro.bodyReuseTolPx = 0.25f;
+        ro.bodyReuseTolPx = 1.10f;
+        ro.surfaceGen = 1;
 
         double sumMs = 0.0, worstMs = 0.0;
         for (int i = 0; i < N; ++i) {
@@ -988,8 +1850,42 @@ int runBenchmark(shu::BeanId bean) {
             sumMs += dt;
             if (dt > worstMs) worstMs = dt;
         }
-        std::printf("Benchmark Sleep [%s] (%dx%d, %d frames, cache=0.25px): avg=%.2f ms/frame (%.1f FPS max), worst=%.2f ms\n",
+        std::printf("Benchmark Sleep [%s] (%dx%d, %d frames, dirtyRectZzz): avg=%.3f ms/frame (%.1f FPS max), worst=%.2f ms\n",
                     bean == shu::BeanId::Nian ? "Nian" : "Shu", S, S, N, sumMs / N, 1000.0 / (sumMs / N), worstMs);
+    }
+
+    // Idle mode benchmark at 150% DPI (306x306) with body reuse + unchanged-frame output skip!
+    {
+        constexpr int S = 306, N = 120;
+        std::vector<uint8_t> buf(S * S * 4, 0);
+        shu::ShuRenderer renderer;
+        shu::RenderOpts ro;
+        ro.bean = bean;
+        ro.width = S;
+        ro.height = S;
+        ro.scale = 1.0f;
+        ro.cameraElevDeg = 20.0f;
+        ro.stickerBorder = true;
+        ro.groundShadow = true;
+        ro.enableFx = true;
+        ro.bodyReuseTolPx = 1.35f;
+        ro.surfaceGen = 1;
+
+        double sumMs = 0.0, worstMs = 0.0;
+        int skipped = 0;
+        for (int i = 0; i < N; ++i) {
+            shu::ShuPose p = shu::clips::evalIdle(i * (1.0f / 60.0f), 1.0f, bean);
+            p.yaw = -0.35f;
+            auto a = std::chrono::steady_clock::now();
+            bool updated = renderer.render(p, ro, buf.data(), false);
+            auto b = std::chrono::steady_clock::now();
+            if (!updated) ++skipped;
+            double dt = std::chrono::duration<double, std::milli>(b - a).count();
+            sumMs += dt;
+            if (dt > worstMs) worstMs = dt;
+        }
+        std::printf("Benchmark Idle [%s] (%dx%d, %d frames, cache+skip): avg=%.3f ms/frame (skipped=%d/%d), worst=%.2f ms\n",
+                    bean == shu::BeanId::Nian ? "Nian" : "Shu", S, S, N, sumMs / N, skipped, N, worstMs);
     }
     return 0;
 }
@@ -1023,12 +1919,27 @@ int main(int argc, char** argv) {
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
+    const UINT wmShowSettings = RegisterWindowMessageW(L"ShuBeanCursor_ShowSettings");
+
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\ShuBeanCursor_SingleInstance");
     if (!hMutex) {
         timeEndPeriod(1);
         return 1;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // Already running! Pop open the running instance's settings menu right at the cursor
+        // so users who can't spot the hidden Win11 ^ tray icon always have an instant entry point!
+        HWND existing = nullptr;
+        for (int attempt = 0; attempt < 5 && !existing; ++attempt) {
+            existing = FindWindowW(L"ShuBeanInputClass", L"ShuBeanInput");
+            if (!existing) Sleep(100);
+        }
+        if (existing && wmShowSettings != 0) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(existing, &pid);
+            if (pid != 0) AllowSetForegroundWindow(pid);
+            PostMessageW(existing, wmShowSettings, 0, 0);
+        }
         CloseHandle(hMutex);
         timeEndPeriod(1);
         return 0;
@@ -1037,6 +1948,7 @@ int main(int argc, char** argv) {
     HINSTANCE hInst = GetModuleHandleW(nullptr);
     AppState app;
     g_app = &app;
+    app.wmShowSettings = wmShowSettings;
     app.configPath = getExeConfigPath();
     loadConfig(app.cfg, app.configPath);
 
@@ -1077,7 +1989,7 @@ int main(int argc, char** argv) {
     rid.usUsage     = 0x02;
     rid.dwFlags     = RIDEV_INPUTSINK;
     rid.hwndTarget  = app.inputHwnd;
-    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+    app.rawInputRegistered = (RegisterRawInputDevices(&rid, 1, sizeof(rid)) != FALSE);
 
     configureOverlayDwm(app.overlayHwnd);
     applyCaptureAffinity(app);
@@ -1091,18 +2003,57 @@ int main(int argc, char** argv) {
     app.nid.hIcon = app.trayIcon;
     setDefaultTrayTip(app.nid, app.cfg.beanId);
 
+    // One-time welcome balloon tip on first launch (persisted ONLY after ShellWorker confirms NIM_ADD delivery!)
+    NOTIFYICONDATAW initNid = app.nid;
+    if (!app.cfg.firstRunTipShown) {
+        initNid.uFlags |= NIF_INFO;
+        initNid.dwInfoFlags = NIIF_INFO;
+        WBuf titleB(initNid.szInfoTitle, std::size(initNid.szInfoTitle));
+        titleB.append(L"龙泡泡桌面指针已运行");
+        WBuf infoB(initNid.szInfo, std::size(initNid.szInfo));
+        infoB.append(L"右键右下角托盘图标(或在^隐藏图标里)可调帧率/尺寸/形象；再次双击exe也能直接弹出设置菜单。");
+    }
+
     refreshMonitors(app);
 
     POINT lastValidCur{400, 400};
     GetCursorPos(&lastValidCur);
     app.controller.reset(static_cast<float>(lastValidCur.x), static_cast<float>(lastValidCur.y));
+    app.curAlpha = static_cast<float>(app.cfg.normalOpacityPct) / 100.0f;
 
     float dpi = getDpiForPoint(static_cast<int>(std::floor(app.controller.posX)),
                                static_cast<int>(std::floor(app.controller.posY)));
+    if (app.cfg.behaviorMode == 2 && app.cfg.hasStationaryPos) {
+        float sdpi = getDpiForPoint(app.cfg.stationaryX, app.cfg.stationaryY);
+        shu::WorkBounds wb = getWorkBoundsForPoint(app.cfg.stationaryX, app.cfg.stationaryY,
+                                                   computePixSize(app.cfg, sdpi));
+        float sx = static_cast<float>(app.cfg.stationaryX);
+        float sy = static_cast<float>(app.cfg.stationaryY);
+        if (wb.valid) {
+            sx = shu::clampf(sx, wb.minX, wb.maxX);
+            sy = shu::clampf(sy, wb.minY, wb.maxY);
+        }
+        app.controller.setPosition(sx, sy);
+        app.controller.onBehaviorModeChanged(shu::BehaviorMode::Stationary, wb);
+        dpi = sdpi;
+    } else if (app.cfg.behaviorMode != 0) {
+        shu::WorkBounds wb = getWorkBoundsForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                                   static_cast<int>(std::floor(app.controller.posY)),
+                                                   computePixSize(app.cfg, dpi));
+        app.controller.onBehaviorModeChanged(static_cast<shu::BehaviorMode>(app.cfg.behaviorMode), wb);
+    } else {
+        // Clamp initial Follow spawn strictly inside cursor monitor's work area (prevents off-screen start on left edge!)
+        shu::WorkBounds wb = getWorkBoundsForPoint(lastValidCur.x, lastValidCur.y, computePixSize(app.cfg, dpi));
+        if (wb.valid) {
+            app.controller.setPosition(shu::clampf(app.controller.posX, wb.minX, wb.maxX),
+                                       shu::clampf(app.controller.posY, wb.minY, wb.maxY));
+        }
+    }
     app.dpiDirty = false;
 
-    app.shell = std::make_unique<shu::ShellWorker>(app.overlayHwnd, app.cfg.gameSilence);
-    app.shell->registerTray(app.nid);
+    app.shell = std::make_unique<shu::ShellWorker>(
+        app.overlayHwnd, static_cast<shu::SilenceMode>(app.cfg.silenceMode), app.cfg.whitelist);
+    app.shell->registerTray(initNid);
 
     // High-resolution waitable timer (Win10 1803+): replaces the ~2 ms end-of-frame busy-wait spin!
     HANDLE frameTimer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/,
@@ -1121,10 +2072,18 @@ int main(int argc, char** argv) {
                 app.running = false;
                 break;
             }
+            if (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd) && IsDialogMessageW(app.sizeDlgHwnd, &msg)) {
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         if (!app.running || !app.overlayHwnd || !IsWindow(app.overlayHwnd)) break;
+
+        if (!app.cfg.firstRunTipShown && app.shell && app.shell->consumeBalloonDelivered()) {
+            app.cfg.firstRunTipShown = true;
+            saveFirstRunTipShown(app.configPath);
+        }
 
         auto frameStart = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(frameStart - lastTime).count();
@@ -1136,27 +2095,37 @@ int main(int argc, char** argv) {
         }
 
         bool allowedMon = isCursorOnAllowedMonitor(app, cur);
-        bool hideNow = app.cfg.paused || !allowedMon || (app.cfg.gameSilence && app.shell && app.shell->shouldSilence());
+        bool hideNow = app.cfg.paused || !allowedMon || (app.cfg.silenceMode != 0 && app.shell && app.shell->shouldSilence());
         if (hideNow) {
             if (!allowedMon) {
                 app.hiddenByMonitor = true;
+            }
+            if (app.placePickActive) {
+                cancelPlacePick(app, true);
             }
             if (app.overlayShown) {
                 ShowWindow(app.overlayHwnd, SW_HIDE);
                 app.overlayShown = false;
             }
+            app.lastPresented = false;
             app.mouse.leftClicked = app.mouse.rightClicked = app.mouse.middleClicked = false;
             app.mouse.scrollDelta = 0.0f;
             fpsFrames = 0;
             renderMsSum = 0.0;
             lastFpsReport = frameStart;
-            Sleep(40);
+            // Excludes QS_RAWINPUT/QS_MOUSEMOVE so gaming mice never spin the hidden loop, while tray/relaunch/dialog wakes in 0ms!
+            DWORD wakeMask = (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd))
+                ? (QS_KEY | QS_MOUSEBUTTON | QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER | QS_PAINT)
+                : (QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, allowedMon ? 50 : 40, wakeMask);
             continue;
         }
 
         if (app.hiddenByMonitor) {
-            // Re-entering an allowed monitor: snap smoothly to cursor instead of flying across hidden screens
-            app.controller.reset(static_cast<float>(cur.x), static_cast<float>(cur.y));
+            // Re-entering an allowed monitor: snap smoothly to cursor (in follow mode) & refresh DPI
+            if (app.cfg.behaviorMode == 0) {
+                app.controller.reset(static_cast<float>(cur.x), static_cast<float>(cur.y));
+            }
             app.dpiDirty = true;
             app.hiddenByMonitor = false;
         }
@@ -1183,21 +2152,85 @@ int main(int argc, char** argv) {
         app.mouse.leftClicked = app.mouse.rightClicked = app.mouse.middleClicked = false;
         app.mouse.scrollDelta = 0.0f;
 
+        int pixSize = computePixSize(app.cfg, dpi);
+        shu::WorkBounds workBounds = getWorkBoundsForPoint(
+            static_cast<int>(std::floor(app.controller.posX)),
+            static_cast<int>(std::floor(app.controller.posY)),
+            pixSize);
+
+        // One-shot "click desktop to park stationary bean" handler using exact button-down event & coords!
+        if (app.placePickActive) {
+            if (app.placePickWaitRelease && !in.leftDown) {
+                app.placePickWaitRelease = false;
+            }
+            if (app.mouse.pickEventPending) {
+                bool isLeft = app.mouse.pickEventIsLeft;
+                POINT evPt = app.mouse.pickEventPt;
+                app.mouse.pickEventPending = false;
+                if (isLeft) {
+                    float pickDpi = getDpiForPoint(evPt.x, evPt.y);
+                    int pickPix = computePixSize(app.cfg, pickDpi);
+                    shu::WorkBounds pickWb = getWorkBoundsForPoint(evPt.x, evPt.y, pickPix);
+                    float px = static_cast<float>(evPt.x);
+                    float py = static_cast<float>(evPt.y);
+                    if (pickWb.valid) {
+                        px = shu::clampf(px, pickWb.minX, pickWb.maxX);
+                        py = shu::clampf(py, pickWb.minY, pickWb.maxY);
+                    }
+                    app.placePickActive = false;
+                    app.cfg.behaviorMode = 2;
+                    app.cfg.hasStationaryPos = true;
+                    app.cfg.stationaryX = static_cast<int>(std::lround(px));
+                    app.cfg.stationaryY = static_cast<int>(std::lround(py));
+                    app.controller.setPosition(px, py);
+                    app.controller.onBehaviorModeChanged(shu::BehaviorMode::Stationary, pickWb);
+                    app.controller.triggerDemo(shu::ClipId::Nod, 1.0f);
+                    app.dpiDirty = true;
+                    saveConfig(app.cfg, app.configPath);
+                    setDefaultTrayTip(app.nid, app.cfg.beanId);
+                    if (app.shell) app.shell->updateTrayTip(app.nid.szTip);
+                    workBounds = pickWb;
+                    dpi = pickDpi;
+                    pixSize = pickPix;
+                } else {
+                    cancelPlacePick(app, true);
+                    // Recompute DPI & bounds immediately for the restored monitor BEFORE controller.update()!
+                    dpi = getDpiForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                         static_cast<int>(std::floor(app.controller.posY)));
+                    pixSize = computePixSize(app.cfg, dpi);
+                    workBounds = getWorkBoundsForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                                       static_cast<int>(std::floor(app.controller.posY)),
+                                                       pixSize);
+                    app.dpiDirty = false;
+                    if (app.cfg.paused) continue;
+                }
+            }
+        }
+
         const shu::BeanId activeBean = static_cast<shu::BeanId>(app.cfg.beanId);
+        const shu::BehaviorMode activeBehavior = app.placePickActive
+            ? shu::BehaviorMode::Follow
+            : static_cast<shu::BehaviorMode>(app.cfg.behaviorMode);
+        const float activeFollowDist = app.placePickActive
+            ? 36.0f
+            : static_cast<float>(app.cfg.followDistPx);
         app.controller.update(dt, in, dpi,
                               app.cfg.speedMode == 1 ? shu::SpeedMode::Turbo : shu::SpeedMode::Normal,
-                              activeBean);
+                              activeBean, activeBehavior, activeFollowDist, workBounds);
 
         // Fast, non-blocking cursor probe directly on GUI thread (zero Explorer IPC!)
         shu::CursorState curState = app.cursorGuard.probeCursor();
 
-        // Adjustable percentage translucency when hovering text input (IDC_IBEAM)
-        float targetAlpha = 1.0f;
+        // Normal (always-on) opacity combined monotonically with text-cursor translucency!
+        float baseAlpha = static_cast<float>(app.cfg.normalOpacityPct) / 100.0f;
+        float targetAlpha = baseAlpha;
         if (app.cfg.textOpacityPct < 100 && curState.isTextCursor) {
             float pct = static_cast<float>(app.cfg.textOpacityPct) / 100.0f;
-            targetAlpha = in.leftDown ? std::max(0.12f, pct * 0.65f) : pct;
+            float textAlpha = in.leftDown ? std::max(0.12f, pct * 0.65f) : pct;
+            targetAlpha = std::min(baseAlpha, textAlpha);
         }
         app.curAlpha = shu::lerpf(app.curAlpha, targetAlpha, 1.0f - std::exp(-dt * 12.0f));
+        if (std::fabs(app.curAlpha - targetAlpha) < 0.001f) app.curAlpha = targetAlpha;
 
         // Back off presentation retries if UpdateLayeredWindow repeatedly failed
         if (app.ulwFailStreak >= 5 && frameStart < app.nextUlwRetry) {
@@ -1205,8 +2238,7 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        int pixSize = static_cast<int>(std::lround(presetLogicalSize(app.cfg.sizePreset) * dpi));
-        pixSize = std::clamp(pixSize, 96, 360);
+        pixSize = computePixSize(app.cfg, dpi);
         if (!ensureSurface(app, pixSize, pixSize)) {
             ++app.ulwFailStreak;
             if (app.overlayShown) {
@@ -1238,31 +2270,55 @@ int main(int argc, char** argv) {
         ro.groundShadow = true;
         ro.enableFx = true;
         ro.bgClearOpaque = false;
-        // During Sleep, breathing moves < 0.25 px/frame: reuse cached body raymarch while
-        // still updating Zzz, text translucency, and window presentation at full FPS!
-        ro.bodyReuseTolPx = (app.controller.activeClip == shu::ClipId::Sleep) ? 0.25f : 0.0f;
+        // During calm states (Idle / Drowsy / Sleep), gentle slow breathing/sway reuses cached 3D raymarch
+        // (while blinks, turns & cursor chasing still trigger instant 60/120FPS redraws!).
+        // Idle/Drowsy unchanged frames skip compositing & redundant DWM uploads; Sleep updates ONLY the 2 tiny Zzz rects!
+        if (app.controller.activeClip == shu::ClipId::Sleep) {
+            ro.bodyReuseTolPx = 1.10f;
+        } else if (app.controller.activeClip == shu::ClipId::Idle ||
+                   app.controller.activeClip == shu::ClipId::Drowsy) {
+            ro.bodyReuseTolPx = 1.35f;
+        } else {
+            ro.bodyReuseTolPx = 0.0f;
+        }
+        ro.surfaceGen = app.surfaceGen;
 
         auto r0 = std::chrono::steady_clock::now();
-        app.renderer.render(app.controller.currentPose, ro, app.dibBits, false);
+        bool pixelUpdated = app.renderer.render(app.controller.currentPose, ro, app.dibBits, false);
         auto r1 = std::chrono::steady_clock::now();
         double frameRenderMs = std::chrono::duration<double, std::milli>(r1 - r0).count();
 
-        POINT ptDst{wx, wy};
-        POINT ptSrc{0, 0};
-        SIZE  szWnd{pixSize, pixSize};
-        BLENDFUNCTION bf{};
-        bf.BlendOp = AC_SRC_OVER;
-        bf.SourceConstantAlpha = 255;
-        bf.AlphaFormat = AC_SRC_ALPHA;
+        bool ulwHeartbeat = (frameStart - app.lastUlwSubmit) >= std::chrono::milliseconds(250);
+        bool needUlw = pixelUpdated || !app.overlayShown || !app.lastPresented ||
+                       wx != app.lastWx || wy != app.lastWy || ulwHeartbeat;
+        bool ulwOk = true;
+        if (needUlw) {
+            POINT ptDst{wx, wy};
+            POINT ptSrc{0, 0};
+            SIZE  szWnd{pixSize, pixSize};
+            BLENDFUNCTION bf{};
+            bf.BlendOp = AC_SRC_OVER;
+            bf.SourceConstantAlpha = 255;
+            bf.AlphaFormat = AC_SRC_ALPHA;
 
-        GdiFlush();
-        bool ulwOk = UpdateLayeredWindow(app.overlayHwnd, nullptr, &ptDst, &szWnd, app.memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE;
-        if (!ulwOk) {
-            // Checked transactional recovery: recreate DIB surface only if allocation succeeds, then retry once
-            if (ensureSurface(app, pixSize, pixSize, true)) {
-                app.renderer.render(app.controller.currentPose, ro, app.dibBits, false);
-                GdiFlush();
-                ulwOk = UpdateLayeredWindow(app.overlayHwnd, nullptr, &ptDst, &szWnd, app.memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE;
+            GdiFlush();
+            ulwOk = UpdateLayeredWindow(app.overlayHwnd, nullptr, &ptDst, &szWnd, app.memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE;
+            if (!ulwOk) {
+                // Checked transactional recovery: recreate DIB surface only if allocation succeeds, then retry once
+                if (ensureSurface(app, pixSize, pixSize, true)) {
+                    ro.surfaceGen = app.surfaceGen;
+                    app.renderer.render(app.controller.currentPose, ro, app.dibBits, false);
+                    GdiFlush();
+                    ulwOk = UpdateLayeredWindow(app.overlayHwnd, nullptr, &ptDst, &szWnd, app.memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE;
+                }
+            }
+            if (ulwOk) {
+                app.lastWx = wx;
+                app.lastWy = wy;
+                app.lastPresented = true;
+                app.lastUlwSubmit = frameStart;
+            } else {
+                app.lastPresented = false;
             }
         }
 
@@ -1296,9 +2352,9 @@ int main(int argc, char** argv) {
             lastTopmostCheck = frameStart;
         }
 
-        // Update tray tooltip live FPS every 2.0s via non-blocking ShellWorker queue (also keep app.nid.szTip authoritative!)
+        // Update tray tooltip live FPS every 2.0s via non-blocking ShellWorker queue (preserve active placement prompt!)
         double elapsedFpsMs = std::chrono::duration<double, std::milli>(frameStart - lastFpsReport).count();
-        if (elapsedFpsMs >= 2000.0 && fpsFrames > 0) {
+        if (!app.placePickActive && elapsedFpsMs >= 2000.0 && fpsFrames > 0) {
             double realFps = fpsFrames * 1000.0 / elapsedFpsMs;
             double avgRender = renderMsSum / fpsFrames;
             WBuf tb(app.nid.szTip, std::size(app.nid.szTip));
@@ -1313,31 +2369,63 @@ int main(int argc, char** argv) {
             lastFpsReport = frameStart;
         }
 
-        // Precision frame pacing using high-resolution waitable timer (falls back cleanly to Sleep)
+        // Zero-busy-spin frame pacing preserving exact FPS deadline even across early GUI message wakeups!
         int targetFps = app.controller.recommendedFps(app.cfg.fpsCap);
         auto targetEnd = frameStart + std::chrono::microseconds(static_cast<int64_t>(1000000.0 / targetFps));
-        for (;;) {
+        while (app.running) {
             auto curT = std::chrono::steady_clock::now();
             if (curT >= targetEnd) break;
             auto remUs = std::chrono::duration_cast<std::chrono::microseconds>(targetEnd - curT).count();
-            if (frameTimer && remUs > 700) {
+            if (frameTimer && remUs > 300) {
                 LARGE_INTEGER due{};
-                due.QuadPart = -static_cast<LONGLONG>(remUs - 400) * 10; // relative, 100 ns units
-                if (!SetWaitableTimer(frameTimer, &due, 0, nullptr, nullptr, FALSE) ||
-                    WaitForSingleObject(frameTimer, 50) == WAIT_FAILED) {
+                due.QuadPart = -static_cast<LONGLONG>(remUs) * 10; // relative, 100 ns units
+                if (!SetWaitableTimer(frameTimer, &due, 0, nullptr, nullptr, FALSE)) {
+                    CloseHandle(frameTimer);
+                    frameTimer = nullptr;
+                    continue;
+                }
+                DWORD w = MsgWaitForMultipleObjects(1, &frameTimer, FALSE, 50,
+                                                    QS_POSTMESSAGE | QS_SENDMESSAGE | QS_KEY | QS_MOUSEBUTTON | QS_TIMER);
+                if (w == WAIT_OBJECT_0) {
+                    break; // Frame deadline timer fired cleanly
+                }
+                if (w == WAIT_OBJECT_0 + 1) {
+                    // Drain incoming tray/relaunch/dialog GUI messages immediately, then keep waiting until targetEnd!
+                    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                        if (msg.message == WM_QUIT) {
+                            app.running = false;
+                            break;
+                        }
+                        if (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd) && IsDialogMessageW(app.sizeDlgHwnd, &msg)) {
+                            continue;
+                        }
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    if (!app.running || app.cfg.paused) break;
+                    continue;
+                }
+                if (w == WAIT_FAILED) {
                     CloseHandle(frameTimer);
                     frameTimer = nullptr;
                 }
-            } else if (remUs > 2200) {
-                Sleep(static_cast<DWORD>((remUs - 1500) / 1000));
+                break;
+            } else if (remUs > 1500) {
+                Sleep(static_cast<DWORD>(remUs / 1000));
+                break;
             } else {
-                SwitchToThread();
+                break;
             }
         }
     }
 
     // Stop ShellWorker (also removes tray icon cleanly on single serialized owner) before destroying HWNDs/icon
     app.shell.reset();
+    if (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd)) DestroyWindow(app.sizeDlgHwnd);
+    if (app.sizeDlgFont) {
+        DeleteObject(app.sizeDlgFont);
+        app.sizeDlgFont = nullptr;
+    }
     if (app.trayIcon && app.trayIconOwned) DestroyIcon(app.trayIcon);
     if (app.overlayHwnd) DestroyWindow(app.overlayHwnd);
     if (app.inputHwnd) DestroyWindow(app.inputHwnd);

@@ -12,8 +12,17 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
+#include <string>
+#include <vector>
 
 namespace shu {
+
+enum class SilenceMode : int {
+    Off           = 0, // 关闭自动静默
+    GamesOnly     = 1, // 仅游戏/锁鼠时静默(默认)
+    AllFullscreen = 2, // 所有全屏应用都静默
+};
 
 struct CursorState {
     bool isTextCursor   = false; // True when hovering text input / I-beam
@@ -21,11 +30,12 @@ struct CursorState {
 };
 
 struct SceneState {
-    bool shouldSilence  = false; // True ONLY in fullscreen games or genuine FPS cursor lock
+    bool shouldSilence  = false; // True ONLY when silence policy matches (and foreground is not whitelisted)
     bool isTextCursor   = false;
     bool isHiddenCursor = false;
     bool isLockedCursor = false;
     bool isFullscreen   = false;
+    std::wstring fgProcess;      // Full lowercase basename of foreground process that triggered silence
 };
 
 class GameGuard {
@@ -47,18 +57,24 @@ public:
     }
 
     // Fullscreen game / FPS cursor-lock probe (may invoke SHQueryUserNotificationState -> run on ShellWorker!)
-    SceneState probe(HWND ownHwnd, bool enableGameSilence) {
+    SceneState probe(HWND ownHwnd, SilenceMode mode, const std::vector<std::wstring>& whitelist = {}) {
         SceneState st;
         CursorState cs = probeCursor();
         st.isHiddenCursor = cs.isHiddenCursor;
         st.isTextCursor   = cs.isTextCursor;
 
-        if (!enableGameSilence) {
+        if (mode == SilenceMode::Off) {
             return st;
         }
 
         HWND fg = GetForegroundWindow();
-        bool eligibleFg = isEligibleGameForeground(fg, ownHwnd);
+        std::wstring procLower;
+        bool eligibleFg = isEligibleGameForeground(fg, ownHwnd, procLower);
+
+        // Explicit user whitelist ALWAYS wins (never silence a whitelisted process!)
+        if (!procLower.empty() && isProcessWhitelisted(procLower, whitelist)) {
+            return st;
+        }
 
         RECT clipRc{};
         bool clippedTight = false;
@@ -82,20 +98,33 @@ public:
             }
         }
 
-        // Foreground-first classification: NEVER let Wallpaper Engine / desktop hosts trigger silence!
+        // Foreground-first classification: NEVER let Wallpaper Engine / desktop hosts / maximized normal windows trigger silence!
         if (eligibleFg) {
-            st.isFullscreen = detectBorderlessFullscreen(fg);
-            if (!st.isFullscreen) {
-                QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
-                if (SUCCEEDED(SHQueryUserNotificationState(&quns)) &&
-                    quns == QUNS_RUNNING_D3D_FULL_SCREEN) {
-                    st.isFullscreen = true;
-                }
+            bool d3dExclusive = false;
+            QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+            if (SUCCEEDED(SHQueryUserNotificationState(&quns)) &&
+                quns == QUNS_RUNNING_D3D_FULL_SCREEN) {
+                d3dExclusive = true;
+            }
+            bool borderless = detectBorderlessFullscreen(fg);
+            if (mode == SilenceMode::GamesOnly) {
+                // In GamesOnly mode, F11 browsers/IDEs/media/office apps stay visible unless they lock/hide-clip cursor or enter exclusive D3D!
+                st.isFullscreen = d3dExclusive || (borderless && !isBuiltInNonGameApp(procLower));
+            } else {
+                st.isFullscreen = d3dExclusive || borderless;
             }
         }
 
         st.shouldSilence = st.isFullscreen || st.isLockedCursor || (eligibleFg && st.isHiddenCursor && clippedTight);
+        if (st.shouldSilence && !procLower.empty()) {
+            st.fgProcess = std::move(procLower);
+        }
         return st;
+    }
+
+    // Legacy bool overload for existing tests
+    SceneState probe(HWND ownHwnd, bool enableGameSilence) {
+        return probe(ownHwnd, enableGameSilence ? SilenceMode::GamesOnly : SilenceMode::Off);
     }
 
     // Bounded, cycle-proof Z-order management using kernel-snapshot EnumWindows:
@@ -196,9 +225,12 @@ private:
     HCURSOR hIBeam_ = nullptr;
 
     // Foreground process classification cache (avoids OpenProcess + QueryFullProcessImageNameW at 10 Hz)
-    HWND  cachedFgHwnd_        = nullptr;
-    DWORD cachedFgPid_         = 0;
-    bool  cachedFgIsWallpaper_ = false;
+    HWND         cachedFgHwnd_        = nullptr;
+    DWORD        cachedFgPid_         = 0;
+    bool         cachedFgIsWallpaper_ = false;
+    bool         cachedFgResolved_    = false;
+    std::wstring cachedFgProc_;
+    std::chrono::steady_clock::time_point cachedFgRetryAt_{};
 
     static bool isDwmCloaked(HWND h) {
         DWORD cloaked = 0;
@@ -221,7 +253,8 @@ private:
                wcscmp(cls, L"SoPY_Status") == 0 ||                         // Sogou Pinyin IME status bar
                wcscmp(cls, L"MSCTFIME UI") == 0 ||                         // Windows IME candidate UI
                wcscmp(cls, L"Microsoft.IME.UIManager.CandidateWindow.Host") == 0 || // Win10/11 MS Pinyin candidates
-               wcscmp(cls, L"CandidateWindow") == 0;                       // Generic CJK IME candidate popup
+               wcscmp(cls, L"CandidateWindow") == 0 ||                     // Generic CJK IME candidate popup
+               wcscmp(cls, L"ShuBeanSizeDlgClass") == 0;                   // Own custom size percentage input dialog
     }
 
     static bool isDesktopOrShellClass(const wchar_t* cls) {
@@ -229,78 +262,195 @@ private:
                wcscmp(cls, L"WorkerW") == 0 ||
                wcscmp(cls, L"Shell_TrayWnd") == 0 ||
                wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
-               wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
-               wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0;
+               wcscmp(cls, L"NotifyIconOverflowWindow") == 0;
     }
 
-    bool isWallpaperHostCached(HWND h) {
-        if (!h) return false;
+    static bool queryProcessBasenameLower(DWORD pid, std::wstring& outLower) {
+        outLower.clear();
+        if (pid == 0) return false;
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!hProc) return false;
+        std::wstring path(512, L'\0');
+        DWORD len = static_cast<DWORD>(path.size());
+        bool ok = false;
+        if (QueryFullProcessImageNameW(hProc, 0, path.data(), &len) && len > 0) {
+            path.resize(len);
+            size_t slash = path.find_last_of(L"\\/");
+            std::wstring base = (slash != std::wstring::npos) ? path.substr(slash + 1) : path;
+            for (wchar_t& ch : base) ch = static_cast<wchar_t>(std::towlower(ch));
+            outLower = std::move(base);
+            ok = !outLower.empty();
+        }
+        CloseHandle(hProc);
+        return ok;
+    }
+
+    // For UWP ApplicationFrameHost windows, resolve the actual hosted UWP app/game PID via its child CoreWindow!
+    static DWORD resolveRealForegroundPid(HWND h, DWORD hostPid, const std::wstring& hostProcLower) {
+        if (hostProcLower != L"applicationframehost.exe") return hostPid;
+        struct FindCtx { DWORD hostPid; DWORD childPid; } ctx{hostPid, 0};
+        EnumChildWindows(h, [](HWND child, LPARAM lp) -> BOOL {
+            auto& c = *reinterpret_cast<FindCtx*>(lp);
+            DWORD cpid = 0;
+            GetWindowThreadProcessId(child, &cpid);
+            if (cpid != 0 && cpid != c.hostPid) {
+                wchar_t cls[64]{};
+                if (GetClassNameW(child, cls, 64) > 0 && wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0) {
+                    c.childPid = cpid;
+                    return FALSE;
+                }
+                if (c.childPid == 0) c.childPid = cpid;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&ctx));
+        return ctx.childPid != 0 ? ctx.childPid : hostPid;
+    }
+
+    void queryFgProcessCached(HWND h, bool& outIsWallpaper, std::wstring& outProcLower) {
+        outIsWallpaper = false;
+        outProcLower.clear();
+        if (!h) return;
+
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
-        if (h == cachedFgHwnd_ && pid == cachedFgPid_ && pid != 0) {
-            return cachedFgIsWallpaper_;
+        auto now = std::chrono::steady_clock::now();
+        if (h == cachedFgHwnd_ && pid == cachedFgPid_ && pid != 0 &&
+            (cachedFgResolved_ || now < cachedFgRetryAt_)) {
+            outIsWallpaper = cachedFgIsWallpaper_;
+            outProcLower = cachedFgProc_;
+            return;
         }
-        bool res = isWallpaperHost(h, pid);
+
+        std::wstring proc;
+        bool resolved = false;
+        bool wp = classifyForegroundWindow(h, pid, proc, resolved);
         cachedFgHwnd_ = h;
         cachedFgPid_ = pid;
-        cachedFgIsWallpaper_ = res;
-        return res;
+        cachedFgIsWallpaper_ = wp;
+        cachedFgResolved_ = resolved;
+        cachedFgProc_ = proc;
+        cachedFgRetryAt_ = resolved ? std::chrono::steady_clock::time_point{} : (now + std::chrono::seconds(1));
+
+        outIsWallpaper = wp;
+        outProcLower = std::move(proc);
     }
 
-    static bool isWallpaperHost(HWND h, DWORD pid) {
+    static bool isProcessWhitelisted(const std::wstring& procLower, const std::vector<std::wstring>& whitelist) {
+        if (procLower.empty()) return false;
+        for (const auto& entry : whitelist) {
+            if (!entry.empty() && _wcsicmp(procLower.c_str(), entry.c_str()) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Built-in non-game productivity/browser/video/system apps that should NOT trigger game silence on plain F11 fullscreen
+    static bool isBuiltInNonGameApp(const std::wstring& procLower) {
+        if (procLower.empty()) return false;
+        static constexpr const wchar_t* kNonGameExes[] = {
+            L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe", L"opera.exe",
+            L"vivaldi.exe", L"arc.exe", L"360chrome.exe", L"360chromex.exe", L"qqbrowser.exe", L"quark.exe",
+            L"code.exe", L"cursor.exe", L"devenv.exe", L"idea64.exe", L"pycharm64.exe",
+            L"clion64.exe", L"webstorm64.exe", L"rider64.exe", L"goland64.exe", L"antigravity.exe",
+            L"windowsterminal.exe", L"wt.exe", L"wezterm-gui.exe", L"alacritty.exe",
+            L"notepad.exe", L"notepad++.exe",
+            L"potplayermini64.exe", L"potplayermini.exe", L"vlc.exe", L"mpv.exe",
+            L"bilibili.exe", L"iqiyi.exe", L"qqlive.exe", L"microsoft.media.player.exe", L"video.ui.exe",
+            L"powerpnt.exe", L"wps.exe", L"wpp.exe", L"winword.exe", L"excel.exe",
+            L"acrobat.exe", L"foxitpdfreader.exe", L"photosapp.exe", L"photos.exe",
+            L"wechat.exe", L"weixin.exe", L"qq.exe", L"tim.exe", L"discord.exe", L"telegram.exe",
+            L"mstsc.exe", L"todesk.exe", L"sunloginclient.exe", L"parsec.exe",
+            L"obs64.exe", L"snipaste.exe", L"pixpin.exe",
+            L"systemsettings.exe", L"searchhost.exe", L"searchapp.exe",
+            L"shellexperiencehost.exe", L"startmenuexperiencehost.exe", L"lockapp.exe",
+        };
+        for (const wchar_t* exe : kNonGameExes) {
+            if (_wcsicmp(procLower.c_str(), exe) == 0) return true;
+        }
+        return false;
+    }
+
+    static bool isDesktopShellProcess(const std::wstring& procLower) {
+        if (procLower.empty()) return false;
+        static constexpr const wchar_t* kShellExes[] = {
+            L"explorer.exe", L"searchhost.exe", L"searchapp.exe",
+            L"shellexperiencehost.exe", L"startmenuexperiencehost.exe",
+        };
+        for (const wchar_t* exe : kShellExes) {
+            if (_wcsicmp(procLower.c_str(), exe) == 0) return true;
+        }
+        return false;
+    }
+
+    static bool classifyForegroundWindow(HWND h, DWORD pid, std::wstring& outProcLower, bool& outResolved) {
+        outProcLower.clear();
+        outResolved = false;
         if (!h) return false;
 
         // 1. Check parent/owner hierarchy for WorkerW / Progman wallpaper hosting
+        bool parentIsWallpaper = false;
         HWND parent = GetParent(h);
         if (!parent) parent = GetAncestor(h, GA_PARENT);
         if (parent && parent != GetDesktopWindow()) {
             wchar_t pcls[128]{};
             if (GetClassNameW(parent, pcls, 128) > 0 &&
                 (wcscmp(pcls, L"WorkerW") == 0 || wcscmp(pcls, L"Progman") == 0)) {
+                parentIsWallpaper = true;
+            }
+        }
+
+        // 2. Query owning process basename (resolving real UWP app/game PID behind ApplicationFrameHost!)
+        if (pid == 0) return parentIsWallpaper;
+
+        std::wstring hostProc;
+        if (!queryProcessBasenameLower(pid, hostProc)) {
+            return parentIsWallpaper;
+        }
+
+        DWORD realPid = resolveRealForegroundPid(h, pid, hostProc);
+        if (realPid != pid) {
+            std::wstring realProc;
+            if (queryProcessBasenameLower(realPid, realProc)) {
+                outProcLower = std::move(realProc);
+                outResolved = true;
+            } else {
+                // Hosted child is protected/unresolved (e.g. elevated UWP game): don't attribute to ApplicationFrameHost!
+                outProcLower.clear();
+                outResolved = false;
+                return parentIsWallpaper;
+            }
+        } else {
+            outProcLower = std::move(hostProc);
+            outResolved = true;
+        }
+
+        if (parentIsWallpaper) return true;
+
+        static constexpr const wchar_t* kWallpaperExes[] = {
+            L"wallpaper32.exe",
+            L"wallpaper64.exe",
+            L"webwallpaper32.exe",
+            L"ui32.exe",
+            L"lively.exe",
+            L"lively.playercefsharp.exe",
+            L"lively.playerwebview2.exe",
+            L"lively.playermpv.exe",
+            L"deskscapes.exe",
+            L"rainmeter.exe",
+            L"translucenttb.exe",
+            L"explorer.exe",
+        };
+        for (const wchar_t* exe : kWallpaperExes) {
+            if (_wcsicmp(outProcLower.c_str(), exe) == 0) {
                 return true;
             }
         }
-
-        // 2. Check owning process executable basename (Wallpaper Engine, Lively, Rainmeter, etc.)
-        if (pid == 0) return false;
-
-        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (!hProc) return false;
-
-        wchar_t path[MAX_PATH * 2]{};
-        DWORD len = static_cast<DWORD>(sizeof(path) / sizeof(path[0]));
-        bool matched = false;
-        if (QueryFullProcessImageNameW(hProc, 0, path, &len) && len > 0) {
-            const wchar_t* base = path;
-            for (const wchar_t* p = path; *p; ++p) {
-                if (*p == L'\\' || *p == L'/') base = p + 1;
-            }
-            static constexpr const wchar_t* kWallpaperExes[] = {
-                L"wallpaper32.exe",
-                L"wallpaper64.exe",
-                L"webwallpaper32.exe",
-                L"ui32.exe",
-                L"lively.exe",
-                L"lively.playercefsharp.exe",
-                L"lively.playerwebview2.exe",
-                L"lively.playermpv.exe",
-                L"deskscapes.exe",
-                L"rainmeter.exe",
-                L"translucenttb.exe",
-                L"explorer.exe",
-            };
-            for (const wchar_t* exe : kWallpaperExes) {
-                if (_wcsicmp(base, exe) == 0) {
-                    matched = true;
-                    break;
-                }
-            }
-        }
-        CloseHandle(hProc);
-        return matched;
+        return false;
     }
 
-    bool isEligibleGameForeground(HWND fg, HWND ownHwnd) {
+    bool isEligibleGameForeground(HWND fg, HWND ownHwnd, std::wstring& outProcLower) {
+        outProcLower.clear();
         if (!fg || fg == ownHwnd || fg == GetDesktopWindow() || fg == GetShellWindow()) {
             return false;
         }
@@ -311,7 +461,9 @@ private:
         if (GetClassNameW(fg, cls, 128) > 0 && isDesktopOrShellClass(cls)) {
             return false;
         }
-        if (isWallpaperHostCached(fg)) {
+        bool isWp = false;
+        queryFgProcessCached(fg, isWp, outProcLower);
+        if (isWp || isDesktopShellProcess(outProcLower)) {
             return false;
         }
         return true;
@@ -321,11 +473,25 @@ private:
         if (!fg) return false;
 
         LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
-        bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+        bool hasCaption    = (style & WS_CAPTION) == WS_CAPTION;
         bool hasThickFrame = (style & WS_THICKFRAME) != 0;
+        bool hasMaxBox     = (style & WS_MAXIMIZEBOX) != 0;
+
+        // Windowed apps with a visible titlebar caption are never borderless fullscreen.
+        if (hasCaption) {
+            return false;
+        }
+        // Normal maximized desktop windows (including frameless Chrome/Edge/VS Code/Electron with auto-hide taskbar!)
+        // have IsZoomed() + resize/maximize chrome, whereas F11 & borderless games are either unzoomed or pure WS_POPUP!
+        if (IsZoomed(fg) && (hasThickFrame || hasMaxBox)) {
+            return false;
+        }
 
         RECT wr{};
-        if (!GetWindowRect(fg, &wr)) return false;
+        // Use DWM extended frame bounds so invisible Win10/11 ~7-8px drop-shadow overhang doesn't spoof fullscreen!
+        if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
+            if (!GetWindowRect(fg, &wr)) return false;
+        }
         HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{};
         mi.cbSize = sizeof(mi);
@@ -333,14 +499,14 @@ private:
 
         int mw = mi.rcMonitor.right - mi.rcMonitor.left;
         int mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
-        bool coversMonitor = (wr.left <= mi.rcMonitor.left + 2) &&
-                             (wr.top <= mi.rcMonitor.top + 2) &&
-                             (wr.right >= mi.rcMonitor.right - 2) &&
-                             (wr.bottom >= mi.rcMonitor.bottom - 2) &&
-                             (wr.right - wr.left >= mw - 4) &&
-                             (wr.bottom - wr.top >= mh - 4);
+        bool coversMonitor = (wr.left <= mi.rcMonitor.left + 1) &&
+                             (wr.top <= mi.rcMonitor.top + 1) &&
+                             (wr.right >= mi.rcMonitor.right - 1) &&
+                             (wr.bottom >= mi.rcMonitor.bottom - 1) &&
+                             (wr.right - wr.left >= mw - 2) &&
+                             (wr.bottom - wr.top >= mh - 2);
 
-        return coversMonitor && (!hasCaption || !hasThickFrame);
+        return coversMonitor;
     }
 };
 

@@ -23,11 +23,14 @@ namespace shu {
 //   - Timestamped silence expiration (3 s TTL) so a slow shell RPC cannot hide the pet indefinitely
 class ShellWorker {
 public:
-    ShellWorker(HWND overlayHwnd, bool gameSilence)
-        : state_(std::make_shared<State>(overlayHwnd, gameSilence)) {
+    ShellWorker(HWND overlayHwnd, SilenceMode mode, std::vector<std::wstring> whitelist = {})
+        : state_(std::make_shared<State>(overlayHwnd, mode, std::move(whitelist))) {
         auto st = state_;
         thread_ = std::thread([st]() { loop(st); });
     }
+
+    ShellWorker(HWND overlayHwnd, bool gameSilence)
+        : ShellWorker(overlayHwnd, gameSilence ? SilenceMode::GamesOnly : SilenceMode::Off) {}
 
     ~ShellWorker() {
         shutdown(800);
@@ -36,20 +39,40 @@ public:
     ShellWorker(const ShellWorker&) = delete;
     ShellWorker& operator=(const ShellWorker&) = delete;
 
-    void setGameSilence(bool on) {
+    void setSilenceConfig(SilenceMode mode, std::vector<std::wstring> whitelist) {
         {
             std::lock_guard<std::mutex> lk(state_->mtx);
             ++state_->silenceGen;
-            state_->gameSilence.store(on, std::memory_order_release);
-            if (!on) {
-                state_->shouldSilence.store(false, std::memory_order_release);
-            }
+            state_->silenceMode.store(static_cast<int>(mode), std::memory_order_release);
+            state_->whitelist = std::move(whitelist);
+            // Immediately invalidate stale silence decision and request an immediate re-probe!
+            state_->shouldSilence.store(false, std::memory_order_release);
+            state_->lastProbeMs.store(0, std::memory_order_release);
+            state_->probeNow = true;
         }
         state_->cv.notify_all();
     }
 
+    bool consumeBalloonDelivered() {
+        return state_->balloonDelivered.exchange(false, std::memory_order_acq_rel);
+    }
+
+    void setGameSilence(bool on) {
+        std::vector<std::wstring> keep;
+        {
+            std::lock_guard<std::mutex> lk(state_->mtx);
+            keep = state_->whitelist;
+        }
+        setSilenceConfig(on ? SilenceMode::GamesOnly : SilenceMode::Off, std::move(keep));
+    }
+
+    std::wstring lastSilencedProcess() const {
+        std::lock_guard<std::mutex> lk(state_->mtx);
+        return state_->lastSilencedProc;
+    }
+
     bool shouldSilence() const {
-        if (!state_->gameSilence.load(std::memory_order_acquire)) return false;
+        if (state_->silenceMode.load(std::memory_order_acquire) == static_cast<int>(SilenceMode::Off)) return false;
         if (!state_->shouldSilence.load(std::memory_order_acquire)) return false;
         // Expire stale silence state after 3 s if a shell RPC is blocked so the pet never stays stuck hidden
         int64_t lastMs = state_->lastProbeMs.load(std::memory_order_acquire);
@@ -168,29 +191,34 @@ private:
 
     struct State {
         HWND overlayHwnd = nullptr;
-        std::atomic<bool> gameSilence{true};
+        std::atomic<int>  silenceMode{static_cast<int>(SilenceMode::GamesOnly)};
         std::atomic<bool> shouldSilence{false};
         std::atomic<int64_t> lastProbeMs{0};
+        std::atomic<bool> balloonDelivered{false};
 
-        std::mutex mtx;
+        mutable std::mutex mtx;
         std::condition_variable cv;
         std::condition_variable cvDone;
 
         NOTIFYICONDATAW nid{};
         SharedIcon ownedIcon;
+        std::vector<std::wstring> whitelist;
+        std::wstring lastSilencedProc;
         uint64_t trayGen = 0;
         uint64_t tipSeq = 0;
         uint64_t silenceGen = 0;
         bool trayRegistered = false;
         bool trayAddPending = false;
         bool trayModifyPending = false;
+        bool probeNow = false;
         int  trayRetryStep = 0;
         std::chrono::steady_clock::time_point nextTrayRetry{};
 
         bool stop = false;
         bool exited = false;
 
-        State(HWND hwnd, bool gs) : overlayHwnd(hwnd), gameSilence(gs) {}
+        State(HWND hwnd, SilenceMode mode, std::vector<std::wstring> wl)
+            : overlayHwnd(hwnd), silenceMode(static_cast<int>(mode)), whitelist(std::move(wl)) {}
     };
 
     std::shared_ptr<State> state_;
@@ -227,11 +255,13 @@ private:
                     }
                     bool wantAdd = st->trayAddPending && now >= st->nextTrayRetry;
                     bool wantMod = st->trayModifyPending && st->trayRegistered;
-                    bool wantProbe = st->gameSilence.load(std::memory_order_acquire) && now >= nextProbe;
+                    bool silenceActive = st->silenceMode.load(std::memory_order_acquire) != static_cast<int>(SilenceMode::Off);
+                    bool wantProbe = silenceActive && (st->probeNow || now >= nextProbe);
                     if (wantAdd || wantMod || wantProbe) {
                         doAdd = wantAdd;
                         doModify = !wantAdd && wantMod;
                         doProbe = wantProbe;
+                        if (doProbe) st->probeNow = false;
                         opGen = st->trayGen;
                         opTipSeq = st->tipSeq;
                         opSilenceGen = st->silenceGen;
@@ -242,7 +272,7 @@ private:
                     }
 
                     auto wakeAt = now + std::chrono::milliseconds(250);
-                    if (st->gameSilence.load(std::memory_order_acquire) && nextProbe < wakeAt) {
+                    if (silenceActive && nextProbe < wakeAt) {
                         wakeAt = nextProbe;
                     }
                     if (st->trayAddPending && st->nextTrayRetry < wakeAt) {
@@ -284,6 +314,13 @@ private:
                             st->trayRegistered = true;
                             st->trayAddPending = false;
                             st->trayRetryStep = 0;
+                            if ((nidCopy.uFlags & NIF_INFO) != 0) {
+                                st->balloonDelivered.store(true, std::memory_order_release);
+                            }
+                            // Strip one-shot first-run balloon flag after initial add so NIM_MODIFY never replays it!
+                            st->nid.uFlags &= ~NIF_INFO;
+                            st->nid.szInfo[0] = L'\0';
+                            st->nid.szInfoTitle[0] = L'\0';
                             // Catch up if icon/tooltip changed while NIM_ADD was in flight
                             if (st->tipSeq != opTipSeq) {
                                 st->trayModifyPending = true;
@@ -314,19 +351,26 @@ private:
             }
 
             if (doProbe) {
-                // Skip starting another shell RPC if shutdown was requested during tray op
+                SilenceMode curMode = SilenceMode::Off;
+                std::vector<std::wstring> wlCopy;
                 {
                     std::lock_guard<std::mutex> lk(st->mtx);
                     if (st->stop) continue;
+                    curMode = static_cast<SilenceMode>(st->silenceMode.load(std::memory_order_acquire));
+                    wlCopy = st->whitelist;
                 }
-                if (st->gameSilence.load(std::memory_order_acquire)) {
-                    SceneState s = guard.probe(st->overlayHwnd, true);
+                if (curMode != SilenceMode::Off) {
+                    SceneState s = guard.probe(st->overlayHwnd, curMode, wlCopy);
                     std::lock_guard<std::mutex> lk(st->mtx);
-                    // Discard result if gameSilence was toggled while this probe was in flight
+                    // Discard result if silence config changed while this probe was in flight
                     if (!st->stop && st->silenceGen == opSilenceGen &&
-                        st->gameSilence.load(std::memory_order_acquire)) {
+                        st->silenceMode.load(std::memory_order_acquire) != static_cast<int>(SilenceMode::Off)) {
                         st->shouldSilence.store(s.shouldSilence, std::memory_order_release);
                         st->lastProbeMs.store(steadyNowMs(), std::memory_order_release);
+                        if (s.shouldSilence) {
+                            // Overwrite (including clearing on unattributable silence) so a stale process is never misattributed!
+                            st->lastSilencedProc = std::move(s.fgProcess);
+                        }
                     }
                 } else {
                     st->shouldSilence.store(false, std::memory_order_release);
