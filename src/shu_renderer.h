@@ -1099,15 +1099,23 @@ private:
         Vec3 hOff = pHead_ - p0Norm;
 
         if (isTT) {
-            // TangTang (山团团): cute pointed cat/raccoon plush ears sitting symmetrically atop her round grey head
-            hornBaseL_ = hOff + Vec3{ 0.30f, 0.72f, 0.14f};
-            hornMidL_  = hOff + Vec3{ 0.39f + hw * 0.10f, 0.90f, 0.11f};
-            hornTipL_  = hOff + Vec3{ 0.44f + hw * 0.16f, 1.07f, 0.08f};
+            // TangTang (山团团): round ball plushie! Keep pHead_ centered so the whole body is a plump sphere.
+            Vec3 ttCenter = lerp3(Vec3{0.0f, 0.50f, 0.04f}, Vec3{0.0f, 0.78f, 0.04f}, longAmt_);
+            pHead_ = ttCenter;
+            pMid_  = ttCenter;
+            pRump_ = lerp3(Vec3{0.0f, 0.28f, -0.34f}, Vec3{0.0f, 0.30f, -0.30f}, longAmt_);
+            pTailTip_ = lerp3(Vec3{0.0f, 0.22f, -0.44f}, Vec3{0.0f, 0.22f, -0.38f}, longAmt_);
+            Vec3 ttTop = ttCenter - Vec3{0.0f, 0.50f, 0.04f};
+
+            // Wide, cute fuzzy pointed cat/raccoon ears perched on top-sides of the round sphere
+            hornBaseL_ = ttTop + Vec3{ 0.33f, 0.76f,  0.04f};
+            hornMidL_  = ttTop + Vec3{ 0.42f + hw * 0.08f, 0.94f,  0.02f};
+            hornTipL_  = ttTop + Vec3{ 0.46f + hw * 0.14f, 1.09f,  0.00f};
             hornFwdL_  = hornMidL_;
 
-            hornBaseR_ = hOff + Vec3{-0.30f, 0.72f, 0.14f};
-            hornMidR_  = hOff + Vec3{-0.39f + hw * 0.10f, 0.90f, 0.11f};
-            hornTipR_  = hOff + Vec3{-0.44f + hw * 0.16f, 1.07f, 0.08f};
+            hornBaseR_ = ttTop + Vec3{-0.33f, 0.76f,  0.04f};
+            hornMidR_  = ttTop + Vec3{-0.42f + hw * 0.08f, 0.94f,  0.02f};
+            hornTipR_  = ttTop + Vec3{-0.46f + hw * 0.14f, 1.09f,  0.00f};
             hornFwdR_  = hornMidR_;
         } else if (isNian) {
             // Nian Bean: bold, proudly bifurcated V-crown crimson horns (Ref 171528 / 171550 / 171521)!
@@ -1157,8 +1165,8 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = hornBaseR_ + Vec3{-0.22f, 0.04f, 0.12f};
-            leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.055f;
+            nianBeadCenter_ = hornBaseR_ + Vec3{-0.18f, -0.02f, 0.14f};
+            leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.020f, 0.018f);
         } else if (isNian) {
             // Gentle ~16 deg yaw toward front so the gold/red talisman face catches nicely in front & 3/4 views!
@@ -1192,10 +1200,25 @@ private:
         footC_[2] = lerp3(blNorm, blLong, longAmt_);
         footC_[3] = lerp3(brNorm, brLong, longAmt_);
 
-        footR_[0] = {0.118f, 0.068f, 0.126f};
-        footR_[1] = {0.118f, 0.068f, 0.126f};
-        footR_[2] = {0.102f, 0.064f, 0.110f};
-        footR_[3] = {0.102f, 0.064f, 0.110f};
+        if (isTT) {
+            Vec3 ttFL = Vec3{ 0.25f, 0.095f,  0.30f} + pose.footFL;
+            Vec3 ttFR = Vec3{-0.25f, 0.095f,  0.30f} + pose.footFR;
+            Vec3 ttBL = Vec3{ 0.18f, 0.090f, -0.10f} + pose.footBL;
+            Vec3 ttBR = Vec3{-0.18f, 0.090f, -0.10f} + pose.footBR;
+            footC_[0] = lerp3(ttFL, Vec3{ 0.26f, 0.72f, 0.44f}, longAmt_);
+            footC_[1] = lerp3(ttFR, Vec3{-0.26f, 0.72f, 0.44f}, longAmt_);
+            footC_[2] = ttBL;
+            footC_[3] = ttBR;
+            footR_[0] = {0.128f, 0.092f, 0.132f};
+            footR_[1] = {0.128f, 0.092f, 0.132f};
+            footR_[2] = {0.060f, 0.048f, 0.060f};
+            footR_[3] = {0.060f, 0.048f, 0.060f};
+        } else {
+            footR_[0] = {0.118f, 0.068f, 0.126f};
+            footR_[1] = {0.118f, 0.068f, 0.126f};
+            footR_[2] = {0.102f, 0.064f, 0.110f};
+            footR_[3] = {0.102f, 0.064f, 0.110f};
+        }
 
         // ---- Tail Anchor ----
         tailAnchor_ = pTailTip_;
@@ -1230,9 +1253,9 @@ private:
         setHorn(hornCap_[0], hornBaseL_, hornMidL_, hornTipL_, hornFwdL_);
         setHorn(hornCap_[1], hornBaseR_, hornMidR_, hornTipR_, hornFwdR_);
         if (isTT) {
-            tailCap_[0] = Capsule8({0.0f, 0.02f, -0.06f}, {0.0f, -0.04f, -0.24f}, 0.118f, 0.128f);
-            tailCap_[1] = Capsule8({0.0f, -0.04f, -0.24f}, {0.0f, -0.10f, -0.44f}, 0.128f, 0.108f);
-            tailCap_[2] = Capsule8({0.0f, -0.10f, -0.44f}, {0.0f, -0.12f, -0.50f}, 0.108f, 0.072f);
+            tailCap_[0] = Capsule8({0.0f, 0.01f, -0.02f}, {0.0f, -0.05f, -0.20f}, 0.112f, 0.126f);
+            tailCap_[1] = Capsule8({0.0f, -0.05f, -0.20f}, {0.0f, -0.09f, -0.38f}, 0.126f, 0.108f);
+            tailCap_[2] = Capsule8({0.0f, -0.09f, -0.38f}, {0.0f, -0.10f, -0.44f}, 0.108f, 0.078f);
         } else if (isNian) {
             // Twin up-back sweeping crimson flame peaks (no crab-claw inward hook!)
             tailCap_[0] = Capsule8({0.0f, 0.05f, -0.13f}, {0.0f, 0.16f, -0.30f}, 0.140f, 0.100f);
@@ -1484,6 +1507,19 @@ private:
     static constexpr float AA_WINDOW_PX = 1.0f;
 
     F8 evalBody8(const V8& q) const {
+        if (bean_ == BeanId::TangTang) {
+            // Plump round ball/mochi silhouette matching the real 山团团 plushie (not an elongated bean!)
+            V8 dNorm = q - Vec3{0.0f, 0.50f, 0.04f};
+            F8 sph = sdEllipsoid8(dNorm, {0.545f, 0.495f, 0.505f});
+            if (longAmt_ > 0.02f) {
+                V8 dLong = q - Vec3{0.0f, 0.72f, 0.04f};
+                F8 stretch = sdEllipsoid8(dLong, {0.495f, 0.78f, 0.475f});
+                sph = lerp8(sph, stretch, F8(longAmt_));
+            }
+            // Gentle plush bottom flattening so she sits cozily on her paws
+            F8 flatBottom = smax8(sph, F8(0.055f) - q.y, 0.14f);
+            return lerp8(flatBottom, sph, F8(longAmt_)) * F8(0.95f);
+        }
         F8 frontWeight = smoothstep8(-0.35f, 0.35f, q.z) * F8(1.0f - longAmt_);
         F8 cheekWide = F8(1.0f) + F8(0.070f) * smoothstep8(0.58f, 0.12f, q.y) * frontWeight;
         V8 qs{q.x / cheekWide, q.y, q.z};
@@ -2071,56 +2107,66 @@ private:
                 }
             }
 
-            // 2. FRONT WHITE CHEST BIB + GOLD TRIM + DIAMOND CUTOUT
-            if (q.y < 0.34f && q.y > 0.04f && q.z > 0.05f && nLocal.z > 0.15f) {
-                float u = q.x;
-                float v = q.y;
-                float bibHalfW = 0.295f;
-                float dBib = std::max(std::fabs(u) - bibHalfW, std::max(0.085f - v, v - 0.315f));
-                float dDia = (std::fabs(u) * 1.15f + std::fabs(v - 0.225f) * 1.45f) - 0.075f;
-                float bibA = (1.0f - smoothstep(-aa * 0.5f, aa * 0.5f, dBib)) * smoothstep(0.15f, 0.32f, nLocal.z);
-                float holeA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dDia);
-                float finalBibA = bibA * (1.0f - holeA);
-                if (finalBibA > 0.005f) {
-                    float edgeL = std::fabs(std::fabs(u) - (bibHalfW - 0.032f));
-                    float edgeB = std::fabs(v - 0.112f);
-                    float dTrim = std::min(edgeL, edgeB) - 0.013f;
-                    float trimA = 1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, dTrim);
-                    Color3 bibCol = lerpColor(COL_TT_BIB_WHITE, COL_TT_BIB_GOLD, trimA);
-                    col = lerpColor(col, bibCol, finalBibA);
-                }
-            }
+            // 2. SEAMLESS 360-DEGREE OUTFIT: Front white bib + Side dark wrap panels w/ tassels + Back ribbon bow
+            {
+                float relZ = q.z - 0.04f;
+                float ang = std::atan2(std::fabs(q.x), relZ); // 0 = front center, PI = back center
+                float yLow = 0.085f;
+                float yHigh = 0.345f;
 
-            // 3. LEFT & RIGHT DARK WRAP PANELS + SILVER CLASP + RED TASSELS
-            if (q.y < 0.36f && q.y > 0.06f && q.z < 0.28f && q.z > -0.34f && std::fabs(nLocal.x) > 0.18f) {
-                float u = q.z;
-                float v = q.y;
-                float panelA = (1.0f - smoothstep(-aa * 0.5f, aa * 0.5f, std::max(std::fabs(u + 0.02f) - 0.28f, std::fabs(v - 0.22f) - 0.115f)))
-                             * smoothstep(0.18f, 0.38f, std::fabs(nLocal.x));
-                if (panelA > 0.005f) {
-                    col = lerpColor(col, COL_TT_FLANK_DARK, panelA);
-                    float dBtn = length(Vec2{u - 0.13f, v - 0.265f}) - 0.036f;
-                    col = lerpColor(col, COL_TT_SILVER, (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, dBtn)) * panelA);
-                    float dT1 = sdSeg2D({u, v}, {0.13f, 0.23f}, {0.13f, 0.115f}) - 0.014f;
-                    float dT2 = sdSeg2D({u, v}, {0.13f, 0.23f}, {0.105f, 0.125f}) - 0.009f;
-                    float dT3 = sdSeg2D({u, v}, {0.13f, 0.23f}, {0.155f, 0.125f}) - 0.009f;
-                    float tasA = (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, std::min({dT1, dT2, dT3}))) * panelA;
-                    col = lerpColor(col, COL_TT_TASSEL_RED, tasA);
+                // Front white chest bib (ang in [0, 0.62])
+                if (ang < 0.66f && q.y > 0.05f && q.y < 0.38f) {
+                    float dBibAng = ang - 0.58f;
+                    float dBibY = std::max(yLow - q.y, q.y - yHigh);
+                    float dBib = std::max(dBibAng * 0.50f, dBibY);
+                    float bibA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dBib);
+                    float dDia = (std::fabs(q.x) * 1.20f + std::fabs(q.y - 0.245f) * 1.50f) - 0.072f;
+                    float holeA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dDia);
+                    float finalBibA = bibA * (1.0f - holeA);
+                    if (finalBibA > 0.005f) {
+                        float edgeSide = std::fabs(ang - 0.535f) * 0.50f;
+                        float edgeBot  = std::fabs(q.y - 0.115f);
+                        float dTrim = std::min(edgeSide, edgeBot) - 0.013f;
+                        float trimA = 1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, dTrim);
+                        Color3 bibCol = lerpColor(COL_TT_BIB_WHITE, COL_TT_BIB_GOLD, trimA);
+                        col = lerpColor(col, bibCol, finalBibA);
+                    }
                 }
-            }
 
-            // 4. BACK CHARCOAL-VIOLET RIBBON STRAP & CENTER BOW
-            if (q.z < -0.10f && q.y > 0.16f && q.y < 0.42f) {
-                float backFade = smoothstep(-0.10f, -0.35f, nLocal.z);
-                float dStrap = std::fabs(q.y - 0.285f) - 0.022f;
-                float strapA = (1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dStrap)) * backFade;
-                float bx = std::fabs(q.x);
-                float by = q.y - 0.285f;
-                float dBowL = length(Vec2{(bx - 0.075f) / 0.072f, by / 0.038f}) - 1.0f;
-                float dBow = dBowL * 0.04f;
-                float dTail = sdSeg2D({bx, by}, {0.015f, -0.005f}, {0.11f, -0.075f}) - 0.017f;
-                float bowA = (1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, std::min(dBow, dTail))) * backFade;
-                col = lerpColor(col, COL_TT_RIBBON_BACK, std::max(strapA, bowA));
+                // Side dark slate-grey wrap panels (ang in [0.58, 1.95]) tapering cleanly into the back ribbon!
+                if (ang > 0.54f && ang < 2.02f && q.y > 0.05f && q.y < 0.38f) {
+                    float taper = smoothstep(1.30f, 1.96f, ang);
+                    float topEdge = lerpf(0.345f, 0.312f, taper);
+                    float botEdge = lerpf(0.115f, 0.258f, taper);
+                    float dPanel = std::max(std::max(0.58f - ang, ang - 1.96f) * 0.50f,
+                                            std::max(botEdge - q.y, q.y - topEdge));
+                    float panelA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dPanel);
+                    if (panelA > 0.005f) {
+                        col = lerpColor(col, COL_TT_FLANK_DARK, panelA);
+                        // Silver clasp button & bright red hanging tassel near ang ≈ 0.80
+                        float dBtn = length(Vec2{(ang - 0.82f) * 0.50f, q.y - 0.275f}) - 0.036f;
+                        col = lerpColor(col, COL_TT_SILVER, (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, dBtn)) * panelA);
+                        float ta = (ang - 0.82f) * 0.50f;
+                        float dT1 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, { 0.000f, 0.125f}) - 0.014f;
+                        float dT2 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, {-0.025f, 0.135f}) - 0.009f;
+                        float dT3 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, { 0.025f, 0.135f}) - 0.009f;
+                        float tasA = (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, std::min({dT1, dT2, dT3}))) * panelA;
+                        col = lerpColor(col, COL_TT_TASSEL_RED, tasA);
+                    }
+                }
+
+                // Back charcoal-violet ribbon strap & cute center bow knot (ang >= 1.90)
+                if (ang > 1.88f && q.y > 0.14f && q.y < 0.42f) {
+                    float dStrap = std::fabs(q.y - 0.285f) - 0.024f;
+                    float strapA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, dStrap);
+                    float bx = std::fabs(q.x);
+                    float by = q.y - 0.285f;
+                    float dBowL = (length(Vec2{(bx - 0.078f) / 0.074f, by / 0.042f}) - 1.0f) * 0.042f;
+                    float dKnot = length(Vec2{bx / 0.028f, by / 0.028f}) - 1.0f;
+                    float dTail = sdSeg2D({bx, by}, {0.015f, -0.005f}, {0.115f, -0.082f}) - 0.017f;
+                    float bowA = 1.0f - smoothstep(-aa * 0.45f, aa * 0.45f, std::min({dBowL, dTail, dKnot * 0.028f}));
+                    col = lerpColor(col, COL_TT_RIBBON_BACK, std::max(strapA, bowA));
+                }
             }
 
             return col;
