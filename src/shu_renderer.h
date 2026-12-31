@@ -1169,7 +1169,7 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = ttTop + Vec3{-0.52f, 0.80f, 0.09f};
+            nianBeadCenter_ = ttTop_ + Vec3{-0.52f, 0.80f, 0.09f};
             leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.020f, 0.018f);
         } else if (isNian) {
