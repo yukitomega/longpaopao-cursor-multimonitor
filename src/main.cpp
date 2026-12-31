@@ -53,6 +53,7 @@
 #endif
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "advapi32.lib")
 #endif
 
 namespace {
@@ -145,6 +146,7 @@ enum MenuCmd : UINT {
     CMD_MON_ALL       = 1200,
     CMD_MON_CHECK_ALL = 1201,
     CMD_MON_CLEAR_ALL = 1202,
+    CMD_AUTO_START    = 1203,
     CMD_MON_SLOT_BASE = 1210, // 1210..1241 for up to 32 monitors
 
     CMD_PAUSE        = 1030,
@@ -578,6 +580,56 @@ bool isCursorOnAllowedMonitor(AppState& app, POINT pt) {
         return isMonitorEnabled(app.cfg, mi.szDevice);
     }
     return false;
+}
+
+constexpr const wchar_t* AUTO_START_REG_PATH = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr const wchar_t* AUTO_START_VAL_NAME = L"ShuBeanCursorDesktop";
+
+std::wstring getCurrentExeQuotedPath() {
+    wchar_t exePath[MAX_PATH]{};
+    DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return L"";
+    std::wstring out;
+    out.push_back(L'"');
+    out.append(exePath, len);
+    out.push_back(L'"');
+    return out;
+}
+
+bool isAutoStartEnabled() {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, AUTO_START_REG_PATH, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD type = 0;
+    wchar_t buf[MAX_PATH + 32]{};
+    DWORD cb = sizeof(buf);
+    LONG rc = RegQueryValueExW(hKey, AUTO_START_VAL_NAME, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &cb);
+    RegCloseKey(hKey);
+    return (rc == ERROR_SUCCESS) && (type == REG_SZ || type == REG_EXPAND_SZ) && buf[0] != L'\0';
+}
+
+bool setAutoStartEnabled(bool enable) {
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, AUTO_START_REG_PATH, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hKey, nullptr) != ERROR_SUCCESS) {
+        return false;
+    }
+    LONG rc = ERROR_SUCCESS;
+    if (enable) {
+        std::wstring cmd = getCurrentExeQuotedPath();
+        if (cmd.empty()) {
+            RegCloseKey(hKey);
+            return false;
+        }
+        DWORD cb = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+        rc = RegSetValueExW(hKey, AUTO_START_VAL_NAME, 0, REG_SZ,
+                            reinterpret_cast<const BYTE*>(cmd.c_str()), cb);
+    } else {
+        rc = RegDeleteValueW(hKey, AUTO_START_VAL_NAME);
+        if (rc == ERROR_FILE_NOT_FOUND) rc = ERROR_SUCCESS;
+    }
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS;
 }
 
 int logicalSizeFromPct(int sizePct) {
@@ -1388,6 +1440,7 @@ void showTrayMenu(AppState& app) {
                 reinterpret_cast<UINT_PTR>(hPartialMon), partialLabel);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING | (app.cfg.hideInCapture ? MF_CHECKED : 0), CMD_HIDE_CAPTURE, L"截图/录屏时隐身");
+    AppendMenuW(hMenu, MF_STRING | (isAutoStartEnabled() ? MF_CHECKED : 0), CMD_AUTO_START, L"开机自动启动");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"作者：Bilibili@Enys型量产机器人10021号");
     AppendMenuW(hMenu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"二创作者：YUKITO");
@@ -1671,6 +1724,9 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     app.cfg.hideInCapture = !app.cfg.hideInCapture;
                     applyCaptureAffinity(app);
                     changed = true;
+                    break;
+                case CMD_AUTO_START:
+                    setAutoStartEnabled(!isAutoStartEnabled());
                     break;
 
                 case CMD_MON_ALL:

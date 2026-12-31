@@ -55,7 +55,7 @@ else
   LDFLAGS  ?= -static -static-libgcc -static-libstdc++ -Wl,--gc-sections -s
 endif
 
-BASE_LDLIBS := -luser32 -lgdi32 -lshell32 -lwinmm -ldwmapi
+BASE_LDLIBS := -luser32 -lgdi32 -lshell32 -lwinmm -ldwmapi -ladvapi32
 CLI_LDLIBS  := $(BASE_LDLIBS) -lpsapi
 
 .PHONY: all desktop cli benchmark preview clean

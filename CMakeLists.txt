@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(SHU_SOURCES src/main.cpp)
-set(SHU_BASE_LIBS user32 gdi32 shell32 winmm dwmapi)
+set(SHU_BASE_LIBS user32 gdi32 shell32 winmm dwmapi advapi32)
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC does not keep the Win64 stack 32-byte aligned (GCC bug 54412), so aligned AVX moves can crash.
