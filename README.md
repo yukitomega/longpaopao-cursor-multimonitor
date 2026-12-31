@@ -29,9 +29,9 @@
 
 现已支持 **黍泡泡（Shu Bean）** 与 **年泡泡（Nian Bean）** 双角色右键一键热切换，使用纯 CPU AVX2 8 路 SIMD 真 3D 解析 SDF（有向距离场）实时渲染，兼具圆润立体手感、平滑解析抗锯齿、角色差异化动画特效与高刷游戏兼容性。
 
+![黍泡泡全角度与 Q 版动作预览](docs/preview.png)
 
-
-
+![年泡泡全角度与 Q 版动作预览](docs/preview_nian.png)
 
 ---
 
@@ -63,7 +63,7 @@
 
 * **系统与硬件要求**：Windows 10（1803 及以上）或 Windows 11 **x64**，需支持 **AVX2** 指令集的处理器（2013 年后的主流 Intel/AMD 处理器均已支持）。
 
-1. 前往 [Releases](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fleaf0329%2Flongpaopao-cursor%2Freleases) 下载 `ShuBeanCursorDesktop.exe`。
+1. 前往 [Releases](https://github.com/leaf0329/longpaopao-cursor/releases) 下载 `ShuBeanCursorDesktop.exe`。
 2. 直接双击运行，系统托盘会出现当前龙泡泡迷你图标：
    * **双击托盘图标**：暂停 / 恢复龙泡泡；
    * **右键托盘图标**：切换形象（**黍泡泡 / 年泡泡**）、调整尺寸、速度、帧率、选字半透明百分比、演示动作或退出；
@@ -114,5 +114,5 @@ cmake --build build --config Release
 
 ## 致谢与声明
 
-* 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan\_builds](https://www.google.com/search?q=https%3A%2F%2Fx.com%2Fbitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
-* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》岁家龙泡泡（黍泡泡、年泡泡等）相关设定，相关角色版权归原版权方所有；代码部分采用 [MIT License](https://www.google.com/search?q=LICENSE) 开源。
+* 桌面光标伴侣交互创意致敬 Bitan Paul（[@bitan_builds](https://x.com/bitan_builds)）的 *Cat Cursor* 概念，以及社区各开源原生实现带来的性能优化思路。
+* 本项目为纯个人兴趣制作的**非商业同人开源小工具**，形象原型灵感源自《明日方舟》岁家龙泡泡（黍泡泡、年泡泡等）相关设定，相关角色版权归原版权方所有；代码部分采用 [MIT License](LICENSE) 开源。
