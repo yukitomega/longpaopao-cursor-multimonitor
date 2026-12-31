@@ -1103,12 +1103,12 @@ private:
 
         if (isTT) {
             // TangTang (山团团): round ball plushie! Keep pHead_ centered so the whole body is a plump sphere.
-            Vec3 ttCenter = lerp3(Vec3{0.0f, 0.50f, 0.04f}, Vec3{0.0f, 0.78f, 0.04f}, longAmt_);
+            Vec3 ttCenter = lerp3(Vec3{0.0f, 0.54f, 0.03f}, Vec3{0.0f, 0.80f, 0.03f}, longAmt_);
             pHead_ = ttCenter;
             pMid_  = ttCenter;
-            pRump_ = lerp3(Vec3{0.0f, 0.28f, -0.34f}, Vec3{0.0f, 0.30f, -0.30f}, longAmt_);
-            pTailTip_ = lerp3(Vec3{0.0f, 0.22f, -0.44f}, Vec3{0.0f, 0.22f, -0.38f}, longAmt_);
-            Vec3 ttTop = ttCenter - Vec3{0.0f, 0.50f, 0.04f};
+            pRump_ = lerp3(Vec3{0.0f, 0.29f, -0.40f}, Vec3{0.0f, 0.31f, -0.36f}, longAmt_);
+            pTailTip_ = lerp3(Vec3{0.0f, 0.23f, -0.50f}, Vec3{0.0f, 0.23f, -0.44f}, longAmt_);
+            Vec3 ttTop = ttCenter - Vec3{0.0f, 0.54f, 0.03f};
             ttTop_ = ttTop;
 
             // Wide, cute fuzzy pointed cat/raccoon ears perched on top-sides of the round sphere
@@ -1169,7 +1169,7 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = ttTop_ + Vec3{-0.52f, 0.80f, 0.09f};
+            nianBeadCenter_ = ttTop_ + Vec3{-0.55f, 0.88f, 0.13f};
             leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.020f, 0.018f);
         } else if (isNian) {
@@ -1205,8 +1205,8 @@ private:
         footC_[3] = lerp3(brNorm, brLong, longAmt_);
 
         if (isTT) {
-            Vec3 ttFL = Vec3{ 0.25f, 0.095f,  0.30f} + pose.footFL;
-            Vec3 ttFR = Vec3{-0.25f, 0.095f,  0.30f} + pose.footFR;
+            Vec3 ttFL = Vec3{ 0.29f, 0.098f,  0.34f} + pose.footFL;
+            Vec3 ttFR = Vec3{-0.29f, 0.098f,  0.34f} + pose.footFR;
             Vec3 ttBL = Vec3{ 0.18f, 0.090f, -0.10f} + pose.footBL;
             Vec3 ttBR = Vec3{-0.18f, 0.090f, -0.10f} + pose.footBR;
             footC_[0] = lerp3(ttFL, Vec3{ 0.26f, 0.72f, 0.44f}, longAmt_);
@@ -1305,11 +1305,11 @@ private:
         trailVis_ = smoothstep(-0.92f, -0.74f, backCam.z);
         float maxScale = std::max(sqY, stXZ);
 
-        partSphCam_[0] = toCam(lerp3(Vec3{0.0f, 0.46f, -0.06f}, Vec3{0.0f, 0.85f, -0.04f}, longAmt_));
-        partSphRad_[0] = lerpf(0.98f, 1.34f, longAmt_) * maxScale;
+        partSphCam_[0] = toCam(lerp3(Vec3{0.0f, 0.49f, -0.04f}, Vec3{0.0f, 0.86f, -0.04f}, longAmt_));
+        partSphRad_[0] = lerpf(isTT ? 1.12f : 0.98f, isTT ? 1.44f : 1.34f, longAmt_) * maxScale;
 
-        partSphCam_[1] = toCam(isTT ? (ttTop_ + Vec3{0.0f, 0.86f, 0.02f}) : (hOff + Vec3{0.0f, 0.96f, 0.30f}));
-        partSphRad_[1] = (isTT ? 0.82f : (isNian ? 0.84f : 0.72f)) * maxScale;
+        partSphCam_[1] = toCam(isTT ? (ttTop_ + Vec3{0.0f, 0.93f, 0.02f}) : (hOff + Vec3{0.0f, 0.96f, 0.30f}));
+        partSphRad_[1] = (isTT ? 0.86f : (isNian ? 0.84f : 0.72f)) * maxScale;
 
         if (isTT || isNian) {
             partSphCam_[2] = toCam(nianBeadCenter_);
@@ -1347,7 +1347,7 @@ private:
         partSphRad_[6] = (isNian ? 0.44f : 0.42f) * maxScale;
 
         allSphereCam_ = toCam(lerp3(Vec3{0.0f, 0.56f, -0.08f}, Vec3{0.0f, 0.90f, -0.04f}, longAmt_));
-        allSphereRad_ = lerpf(1.48f, 1.74f, longAmt_) * maxScale;
+        allSphereRad_ = lerpf(isTT ? 1.58f : 1.48f, isTT ? 1.84f : 1.74f, longAmt_) * maxScale;
 
         charScreenCx_ = centerX_ + allSphereCam_.x * pxPerUnit_;
         charScreenCy_ = centerY_ - allSphereCam_.y * pxPerUnit_;
@@ -1512,12 +1512,12 @@ private:
 
     F8 evalBody8(const V8& q) const {
         if (bean_ == BeanId::TangTang) {
-            // Plump round ball/mochi silhouette matching the real 山团团 plushie (not an elongated bean!)
-            V8 dNorm = q - Vec3{0.0f, 0.50f, 0.04f};
-            F8 sph = sdEllipsoid8(dNorm, {0.545f, 0.495f, 0.505f});
+            // Extra plump, chubby wide mochi ball matching the real 山团团 plushie!
+            V8 dNorm = q - Vec3{0.0f, 0.54f, 0.03f};
+            F8 sph = sdEllipsoid8(dNorm, {0.645f, 0.545f, 0.575f});
             if (longAmt_ > 0.02f) {
-                V8 dLong = q - Vec3{0.0f, 0.72f, 0.04f};
-                F8 stretch = sdEllipsoid8(dLong, {0.495f, 0.78f, 0.475f});
+                V8 dLong = q - Vec3{0.0f, 0.76f, 0.03f};
+                F8 stretch = sdEllipsoid8(dLong, {0.560f, 0.82f, 0.520f});
                 sph = lerp8(sph, stretch, F8(longAmt_));
             }
             // Gentle plush bottom flattening so she sits cozily on her paws
@@ -1572,20 +1572,20 @@ private:
         F8 ey = q.y - F8(ttTop_.y);
         F8 ez = q.z - F8(ttTop_.z);
 
-        // Broad rounded plush cat ear silhouette flush on top-outer curve of the sphere
-        F8 dTri = sdTri2D8(ex, ey, 0.14f, 0.87f, 0.56f, 0.60f, 0.44f, 1.08f);
-        F8 ox = (ex - F8(0.45f)) * F8(1.0f / 0.13f);
-        F8 oy = (ey - F8(0.84f)) * F8(1.0f / 0.24f);
-        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.12f);
-        F8 d2D = smin8(dTri, dOuter, 0.06f) - F8(0.025f);
+        // Compact, cozy plush cat ears nestled on top-outer corners of the big chubby ball
+        F8 dTri = sdTri2D8(ex, ey, 0.20f, 0.94f, 0.56f, 0.72f, 0.46f, 1.15f);
+        F8 ox = (ex - F8(0.47f)) * F8(1.0f / 0.11f);
+        F8 oy = (ey - F8(0.93f)) * F8(1.0f / 0.21f);
+        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.10f);
+        F8 d2D = smin8(dTri, dOuter, 0.05f) - F8(0.018f);
 
         // Flat plush slab extrusion in Z with subtle backward curve toward outer tip
-        F8 zCurve = F8(0.015f) - (ex - F8(0.32f)) * F8(0.12f) - max8(ey - F8(0.82f), F8(0.0f)) * F8(0.06f);
-        F8 dZ = abs8(ez - zCurve) - F8(0.048f);
+        F8 zCurve = F8(0.020f) - (ex - F8(0.36f)) * F8(0.12f) - max8(ey - F8(0.90f), F8(0.0f)) * F8(0.06f);
+        F8 dZ = abs8(ez - zCurve) - F8(0.042f);
 
         F8 wx = max8(d2D, F8(0.0f));
         F8 wy = max8(dZ, F8(0.0f));
-        F8 dSlab = sqrt8(wx * wx + wy * wy) + min8(max8(d2D, dZ), F8(0.0f)) - F8(0.026f);
+        F8 dSlab = sqrt8(wx * wx + wy * wy) + min8(max8(d2D, dZ), F8(0.0f)) - F8(0.022f);
         return dSlab;
     }
 
@@ -2049,8 +2049,8 @@ private:
 
             // 1. FRONT FACE DECALS
             if (qh.z > 0.14f && nLocal.z > 0.18f) {
-                float fx = qh.x / 0.505f;
-                float fy = qh.y / 0.450f;
+                float fx = qh.x / 0.585f;
+                float fy = qh.y / 0.495f;
                 if (pose_.expr == FaceExpr::Shock) {
                     fy *= lerpf(1.0f, 1.0f / std::max(invSqY_, 0.65f), 0.95f) * 0.90f;
                 }
@@ -2496,12 +2496,12 @@ private:
                     float ey = qEar.y - ttTop_.y;
                     float frontFace = smoothstep(-0.08f, 0.25f, h.normalLoc.z);
                     // Medial-top diagonal seam separating dark fluffy wedge from smooth medium-grey inner ear dish
-                    float seamX = 0.34f + (ey - 0.72f) * 0.24f;
-                    float inDishMedial = smoothstep(seamX - 0.028f, seamX + 0.028f, ex);
+                    float seamX = 0.37f + (ey - 0.80f) * 0.22f;
+                    float inDishMedial = smoothstep(seamX - 0.026f, seamX + 0.026f, ex);
                     // Keep thin dark fluffy rim along outer curved ear edge
-                    float outerEdge = 0.555f - std::max(0.0f, ey - 0.80f) * 0.36f;
-                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.036f, outerEdge + 0.015f, ex);
-                    float insideTopRim   = 1.0f - smoothstep(1.035f, 1.085f, ey);
+                    float outerEdge = 0.555f - std::max(0.0f, ey - 0.88f) * 0.34f;
+                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.032f, outerEdge + 0.014f, ex);
+                    float insideTopRim   = 1.0f - smoothstep(1.105f, 1.155f, ey);
                     float dishMask = frontFace * inDishMedial * insideOuterRim * insideTopRim;
                     // Subtle dark plush crease just beside the inner fur wedge for real 3D ear hollow depth
                     float creaseBand = (1.0f - smoothstep(0.0f, 0.070f, std::fabs(ex - (seamX + 0.030f)))) * dishMask;
