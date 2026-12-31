@@ -704,21 +704,79 @@ bool ensureSurface(AppState& app, int w, int h, bool forceRecreate = false) {
 
 HICON createBeanTrayIcon(shu::ShuRenderer& renderer, shu::BeanId bean, bool& outOwned) {
     outOwned = false;
-    constexpr int S = 32;
-    // Render directly as premultiplied BGRA so semi-transparent icon edges look crisp on light & dark taskbars!
-    std::vector<uint8_t> bgra(S * S * 4, 0);
+    // Render oversized (128x128), auto-crop transparent margins around the bean,
+    // and downsample cleanly to 64x64 so the tray icon fills the slot edge-to-edge on high-DPI taskbars!
+    constexpr int SRC = 128;
+    constexpr int S   = 64;
+    std::vector<uint8_t> srcBgra(SRC * SRC * 4, 0);
     shu::ShuPose p = shu::ShuPose::rest();
     p.yaw = -0.35f;
     shu::RenderOpts ro;
     ro.bean = bean;
-    ro.width = S;
-    ro.height = S;
+    ro.width = SRC;
+    ro.height = SRC;
     ro.scale = 1.25f;
     ro.cameraElevDeg = 12.0f;
     ro.stickerBorder = true;
     ro.groundShadow = false;
     ro.enableFx = false;
-    renderer.render(p, ro, bgra.data(), false);
+    renderer.render(p, ro, srcBgra.data(), false);
+
+    // Tight alpha bounding box
+    int minX = SRC, minY = SRC, maxX = -1, maxY = -1;
+    for (int y = 0; y < SRC; ++y) {
+        const uint8_t* row = srcBgra.data() + static_cast<size_t>(y) * SRC * 4;
+        for (int x = 0; x < SRC; ++x) {
+            if (row[x * 4 + 3] > 8) {
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+
+    std::vector<uint8_t> bgra(S * S * 4, 0);
+    if (maxX >= minX && maxY >= minY) {
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        int side = std::max(bw, bh);
+        // Tiny 2px breathing room so sticker border never touches the hard edge
+        float paddedSide = static_cast<float>(side) * 1.03f;
+        float cx = 0.5f * static_cast<float>(minX + maxX + 1);
+        float cy = 0.5f * static_cast<float>(minY + maxY + 1);
+        float cropX0 = cx - 0.5f * paddedSide;
+        float cropY0 = cy - 0.5f * paddedSide;
+        float step = paddedSide / static_cast<float>(S);
+
+        // 4x4 supersampled bilinear box filter in premultiplied BGRA space
+        for (int dy = 0; dy < S; ++dy) {
+            for (int dx = 0; dx < S; ++dx) {
+                float accB = 0.0f, accG = 0.0f, accR = 0.0f, accA = 0.0f;
+                for (int sy = 0; sy < 4; ++sy) {
+                    float fy = cropY0 + (static_cast<float>(dy) + (sy + 0.5f) * 0.25f) * step - 0.5f;
+                    int iy = std::clamp(static_cast<int>(std::lround(fy)), 0, SRC - 1);
+                    const uint8_t* srow = srcBgra.data() + static_cast<size_t>(iy) * SRC * 4;
+                    for (int sx = 0; sx < 4; ++sx) {
+                        float fx = cropX0 + (static_cast<float>(dx) + (sx + 0.5f) * 0.25f) * step - 0.5f;
+                        int ix = std::clamp(static_cast<int>(std::lround(fx)), 0, SRC - 1);
+                        if (fx >= -0.5f && fx <= SRC - 0.5f && fy >= -0.5f && fy <= SRC - 0.5f) {
+                            accB += srow[ix * 4 + 0];
+                            accG += srow[ix * 4 + 1];
+                            accR += srow[ix * 4 + 2];
+                            accA += srow[ix * 4 + 3];
+                        }
+                    }
+                }
+                constexpr float inv16 = 1.0f / 16.0f;
+                uint8_t* outPx = bgra.data() + (static_cast<size_t>(dy) * S + dx) * 4;
+                outPx[0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accB * inv16)), 0, 255));
+                outPx[1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accG * inv16)), 0, 255));
+                outPx[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accR * inv16)), 0, 255));
+                outPx[3] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accA * inv16)), 0, 255));
+            }
+        }
+    }
 
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof(bi);
