@@ -244,11 +244,11 @@ public:
     static constexpr Color3 COL_TT_BODY_BASE   = Color3::fromHex(0x7D8085);
     static constexpr Color3 COL_TT_BODY_LIT    = Color3::fromHex(0x9EA2A8);
     static constexpr Color3 COL_TT_BODY_SHAD   = Color3::fromHex(0x5E6167);
-    static constexpr Color3 COL_TT_EAR_DARK    = Color3::fromHex(0x323D3E);
-    static constexpr Color3 COL_TT_EAR_LIT     = Color3::fromHex(0x495658);
-    static constexpr Color3 COL_TT_EAR_SHAD    = Color3::fromHex(0x202728);
-    static constexpr Color3 COL_TT_EAR_INNER   = Color3::fromHex(0x6E7275);
-    static constexpr Color3 COL_TT_EAR_CREASE  = Color3::fromHex(0x4F5459);
+    static constexpr Color3 COL_TT_EAR_DARK    = Color3::fromHex(0x3F4B4D);
+    static constexpr Color3 COL_TT_EAR_LIT     = Color3::fromHex(0x5E6F72);
+    static constexpr Color3 COL_TT_EAR_SHAD    = Color3::fromHex(0x2A3335);
+    static constexpr Color3 COL_TT_EAR_INNER   = Color3::fromHex(0x6F7377);
+    static constexpr Color3 COL_TT_EAR_CREASE  = Color3::fromHex(0x50555B);
     static constexpr Color3 COL_TT_TAG_PINK    = Color3::fromHex(0xE82E7A);
     static constexpr Color3 COL_TT_TAG_LIT     = Color3::fromHex(0xFF5A9A);
     static constexpr Color3 COL_TT_TAG_SHAD    = Color3::fromHex(0xB51A59);
@@ -1169,7 +1169,7 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = ttTop_ + Vec3{-0.55f, 0.88f, 0.13f};
+            nianBeadCenter_ = ttTop_ + Vec3{-0.54f, 0.94f, 0.16f};
             leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.020f, 0.018f);
         } else if (isNian) {
@@ -1308,8 +1308,8 @@ private:
         partSphCam_[0] = toCam(lerp3(Vec3{0.0f, 0.49f, -0.04f}, Vec3{0.0f, 0.86f, -0.04f}, longAmt_));
         partSphRad_[0] = lerpf(isTT ? 1.12f : 0.98f, isTT ? 1.44f : 1.34f, longAmt_) * maxScale;
 
-        partSphCam_[1] = toCam(isTT ? (ttTop_ + Vec3{0.0f, 0.93f, 0.02f}) : (hOff + Vec3{0.0f, 0.96f, 0.30f}));
-        partSphRad_[1] = (isTT ? 0.86f : (isNian ? 0.84f : 0.72f)) * maxScale;
+        partSphCam_[1] = toCam(isTT ? (ttTop_ + Vec3{0.0f, 0.98f, 0.06f}) : (hOff + Vec3{0.0f, 0.96f, 0.30f}));
+        partSphRad_[1] = (isTT ? 0.92f : (isNian ? 0.84f : 0.72f)) * maxScale;
 
         if (isTT || isNian) {
             partSphCam_[2] = toCam(nianBeadCenter_);
@@ -1568,24 +1568,40 @@ private:
     }
 
     F8 evalTangTangEars8(const V8& q) const {
-        F8 ex = abs8(q.x);
+        F8 sx = abs8(q.x);
         F8 ey = q.y - F8(ttTop_.y);
-        F8 ez = q.z - F8(ttTop_.z);
+        F8 sz = q.z - F8(ttTop_.z + 0.065f);
 
-        // Compact, cozy plush cat ears nestled on top-outer corners of the big chubby ball
-        F8 dTri = sdTri2D8(ex, ey, 0.20f, 0.94f, 0.56f, 0.72f, 0.46f, 1.15f);
-        F8 ox = (ex - F8(0.47f)) * F8(1.0f / 0.11f);
-        F8 oy = (ey - F8(0.93f)) * F8(1.0f / 0.21f);
-        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.10f);
-        F8 d2D = smin8(dTri, dOuter, 0.05f) - F8(0.018f);
+        // Rotate each ear ~18 deg outward around Y pivot (x=0.36) so ears frame face naturally in 3/4 view!
+        constexpr float cy = 0.951f, sy = 0.309f;
+        F8 rx = sx - F8(0.36f);
+        F8 ex = F8(0.36f) + rx * F8(cy) + sz * F8(sy);
+        F8 ez = sz * F8(cy) - rx * F8(sy);
 
-        // Flat plush slab extrusion in Z with subtle backward curve toward outer tip
-        F8 zCurve = F8(0.020f) - (ex - F8(0.36f)) * F8(0.12f) - max8(ey - F8(0.90f), F8(0.0f)) * F8(0.06f);
-        F8 dZ = abs8(ez - zCurve) - F8(0.042f);
+        // Perky upright-leaning rounded-triangle plush ears matching image_5c9eb6 & image_5c9e94
+        F8 dTri = sdTri2D8(ex, ey, 0.16f, 0.96f, 0.57f, 0.78f, 0.39f, 1.24f);
+        F8 ox = (ex - F8(0.44f)) * F8(1.0f / 0.13f);
+        F8 oy = (ey - F8(0.99f)) * F8(1.0f / 0.21f);
+        F8 dOuter = (sqrt8(ox * ox + oy * oy) - F8(1.0f)) * F8(0.11f);
+        F8 d2D = smin8(dTri, dOuter, 0.06f) - F8(0.018f);
 
+        // Subtle fluffy silhouette tufts along ear perimeter (zero trig intrinsics needed, 100% AVX2-safe)
+        F8 w1 = abs8(ey * F8(16.0f) - ex * F8(6.0f));
+        F8 t1 = abs8(w1 - F8(1.0f));
+        F8 ruff = max8(F8(0.0f), F8(0.010f) - t1 * F8(0.010f));
+        d2D = d2D - ruff;
+
+        // Soft front-outer plush concavity (scoops gently inward on front ear dish!)
+        F8 dishU = (ex - F8(0.46f)) * F8(1.0f / 0.12f);
+        F8 dishV = (ey - F8(0.98f)) * F8(1.0f / 0.18f);
+        F8 dishFall = max8(F8(0.0f), F8(1.0f) - (dishU * dishU + dishV * dishV));
+        F8 frontMask = clamp01((ez + F8(0.02f)) * F8(16.0f));
+        F8 halfThick = F8(0.056f) - dishFall * frontMask * F8(0.024f);
+
+        F8 dZ = abs8(ez) - halfThick;
         F8 wx = max8(d2D, F8(0.0f));
         F8 wy = max8(dZ, F8(0.0f));
-        F8 dSlab = sqrt8(wx * wx + wy * wy) + min8(max8(d2D, dZ), F8(0.0f)) - F8(0.022f);
+        F8 dSlab = sqrt8(wx * wx + wy * wy) + min8(max8(d2D, dZ), F8(0.0f)) - F8(0.026f);
         return dSlab;
     }
 
@@ -2492,22 +2508,38 @@ private:
             case MAT_HORN: {
                 if (isTT) {
                     Vec3 qEar{h.posLocal.x * invStXZ_, h.posLocal.y * invSqY_, h.posLocal.z * invStXZ_};
-                    float ex = std::fabs(qEar.x);
+                    float sx = std::fabs(qEar.x);
                     float ey = qEar.y - ttTop_.y;
-                    float frontFace = smoothstep(-0.08f, 0.25f, h.normalLoc.z);
-                    // Medial-top diagonal seam separating dark fluffy wedge from smooth medium-grey inner ear dish
-                    float seamX = 0.37f + (ey - 0.80f) * 0.22f;
-                    float inDishMedial = smoothstep(seamX - 0.026f, seamX + 0.026f, ex);
-                    // Keep thin dark fluffy rim along outer curved ear edge
-                    float outerEdge = 0.555f - std::max(0.0f, ey - 0.88f) * 0.34f;
-                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.032f, outerEdge + 0.014f, ex);
-                    float insideTopRim   = 1.0f - smoothstep(1.105f, 1.155f, ey);
+                    float sz = qEar.z - (ttTop_.z + 0.065f);
+                    constexpr float cy = 0.951f, sy = 0.309f;
+                    float ex = 0.36f + (sx - 0.36f) * cy + sz * sy;
+                    float frontFace = smoothstep(-0.10f, 0.28f, h.normalLoc.z);
+
+                    // Feathered tufted fur-fringe seam between dark fluffy wedge & smooth grey ear dish
+                    float tuft = 0.022f * std::sin(ey * 58.0f + ex * 18.0f)
+                               + 0.011f * std::sin(ey * 135.0f - ex * 40.0f);
+                    float seamX = 0.385f + (ey - 0.96f) * 0.08f + tuft;
+                    float inDishMedial = smoothstep(seamX - 0.024f, seamX + 0.024f, ex);
+
+                    // Thin feathered dark fluffy rim along outer curved ear border
+                    float outerEdge = 0.560f - std::max(0.0f, ey - 0.95f) * 0.42f - tuft * 0.45f;
+                    float insideOuterRim = 1.0f - smoothstep(outerEdge - 0.032f, outerEdge + 0.018f, ex);
+                    float insideTopRim   = 1.0f - smoothstep(1.175f, 1.235f, ey);
                     float dishMask = frontFace * inDishMedial * insideOuterRim * insideTopRim;
-                    // Subtle dark plush crease just beside the inner fur wedge for real 3D ear hollow depth
-                    float creaseBand = (1.0f - smoothstep(0.0f, 0.070f, std::fabs(ex - (seamX + 0.030f)))) * dishMask;
+
+                    // Soft dark plush hollow crease right beside the inner fur wedge
+                    float creaseBand = (1.0f - smoothstep(0.0f, 0.075f, std::fabs(ex - (seamX + 0.030f)))) * dishMask;
                     Color3 dishCol = lerpColor(COL_TT_EAR_INNER, COL_TT_EAR_CREASE, creaseBand * 0.85f);
-                    base = lerpColor(COL_TT_EAR_DARK, dishCol, dishMask);
-                    lit  = lerpColor(COL_TT_EAR_LIT,  COL_TT_BODY_BASE, dishMask * 0.75f);
+
+                    // Procedural fluffy strand grain + soft velvet sheen on dark charcoal-teal plush fur
+                    float strand = 0.5f + 0.30f * std::sin(ex * 120.0f + ey * 48.0f)
+                                 + 0.20f * std::cos(ey * 165.0f - ex * 75.0f);
+                    float plushRim = std::pow(clampf(1.0f - std::fabs(h.normalLoc.z), 0.0f, 1.0f), 2.1f);
+                    Color3 furCol = lerpColor(COL_TT_EAR_SHAD, COL_TT_EAR_DARK, 0.60f + strand * 0.40f);
+                    furCol = lerpColor(furCol, COL_TT_EAR_LIT, plushRim * 0.52f);
+
+                    base = lerpColor(furCol, dishCol, dishMask);
+                    lit  = lerpColor(COL_TT_EAR_LIT,  COL_TT_BODY_BASE, dishMask * 0.78f);
                     shad = lerpColor(COL_TT_EAR_SHAD, COL_TT_EAR_CREASE, dishMask);
                 } else if (isNian) {
                     // Canonical cinnabar-red horns with a subtle warm fiery highlight toward the tips
