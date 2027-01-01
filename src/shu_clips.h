@@ -28,6 +28,21 @@ namespace clips {
 
 inline ShuPose evalIdle(float t, float eyeOpen, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
+    if (bean == BeanId::Dusk) {
+        // Dusk: introverted aloof shut-in painter — slower meditative breath, slightly tucked chin & half-lidded eyes
+        float breath = std::sin(t * 1.85f);
+        p.pitch = -0.025f + 0.012f * std::sin(t * 1.1f);
+        p.roll = 0.012f * std::sin(t * 1.2f);
+        p.squashY = 1.0f + 0.026f * breath;
+        p.stretchXZ = 1.0f - 0.014f * breath;
+        p.tailWag = 0.11f * std::sin(t * 1.5f);
+        p.tailLift = -0.02f + 0.03f * std::sin(t * 1.85f - 0.5f);
+        p.hornWiggle = 0.014f * std::sin(t * 1.1f);
+        p.expr = FaceExpr::Default;
+        p.eyeOpen = eyeOpen * 0.90f;
+        p.fxPhase = t;
+        return p;
+    }
     if (bean == BeanId::Nian) {
         // Nian: cockier chin-up idle with livelier tail flick & confident rhythm
         float breath = std::sin(t * 2.5f);
@@ -107,9 +122,32 @@ inline ShuPose evalLieDown(float u, float t) {
     return p;
 }
 
-// Transition: Sleep -> WakeUp (Shu: gentle morning stretch; Nian: instant fiery perk-up hop!)
+// Transition: Sleep -> WakeUp (Shu: gentle stretch; Nian: instant fiery hop; Dusk: reluctant grumpy slow lift!)
 inline ShuPose evalWakeUp(float u, float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
+    if (bean == BeanId::Dusk) {
+        // Reluctant shut-in painter waking up ("...don't disturb my painting")
+        float slump = std::sin(smoothstep(0.0f, 0.45f, u) * PI);
+        float rise  = smoothstep(0.35f, 0.95f, u);
+        p.bounceY = 0.055f * std::sin(smoothstep(0.45f, 0.92f, u) * PI);
+        p.pitch = -0.10f * slump + 0.03f * std::sin(rise * PI);
+        p.roll = -0.045f * (1.0f - rise);
+        p.squashY = lerpf(0.87f, 1.0f, rise) - 0.05f * slump;
+        p.stretchXZ = lerpf(1.08f, 1.0f, rise) + 0.04f * slump;
+        p.footFL = {-0.02f * (1.0f - rise), 0.02f * rise, 0.02f * rise};
+        p.footFR = { 0.02f * (1.0f - rise), 0.02f * rise, 0.02f * rise};
+        p.tailLift = lerpf(-0.08f, 0.04f, rise);
+        p.tailWag = 0.10f * std::sin(u * PI * 1.5f);
+        if (u < 0.38f) {
+            p.expr = FaceExpr::Sleep;
+            p.eyeOpen = 0.0f;
+        } else {
+            p.expr = FaceExpr::Default;
+            p.eyeOpen = lerpf(0.15f, 0.90f, smoothstep(0.38f, 0.95f, u));
+        }
+        p.fxPhase = t;
+        return p;
+    }
     if (bean == BeanId::Nian) {
         // Snappy fiery bounce right back to full energy!
         float crouch = std::sin(smoothstep(0.0f, 0.25f, u) * PI);
@@ -225,16 +263,18 @@ inline ShuPose evalWalkPhase(float phase, float t, float speed01, float amp = 1.
     float s = std::sin(phase);
     float c = std::cos(phase);
     const bool nian = (bean == BeanId::Nian);
+    const bool dusk = (bean == BeanId::Dusk);
 
-    // Nian struts with perkier bounce, cockier swagger roll, and livelier high tail!
-    p.roll = (nian ? 0.165f : 0.13f) * s * a;
-    p.bounceY = std::fabs(s) * lerpf(nian ? 0.068f : 0.050f, nian ? 0.122f : 0.092f, speed01) * a;
-    p.pitch = ((nian ? 0.075f : 0.04f) + (nian ? 0.060f : 0.045f) * std::fabs(c)) * a;
-    p.squashY = 1.0f + (nian ? 0.072f : 0.055f) * (std::fabs(s) - 0.5f) * a;
-    p.stretchXZ = 1.0f - (nian ? 0.036f : 0.028f) * (std::fabs(s) - 0.5f) * a;
+    // Nian: cockier bounce & swagger; Dusk: reluctant lower-energy shuffling waddle; Shu: gentle cheerful waddle
+    p.roll = (nian ? 0.165f : (dusk ? 0.105f : 0.13f)) * s * a;
+    p.bounceY = std::fabs(s) * lerpf(nian ? 0.068f : (dusk ? 0.040f : 0.050f),
+                                     nian ? 0.122f : (dusk ? 0.072f : 0.092f), speed01) * a;
+    p.pitch = ((nian ? 0.075f : (dusk ? 0.015f : 0.04f)) + (nian ? 0.060f : (dusk ? 0.030f : 0.045f)) * std::fabs(c)) * a;
+    p.squashY = 1.0f + (nian ? 0.072f : (dusk ? 0.044f : 0.055f)) * (std::fabs(s) - 0.5f) * a;
+    p.stretchXZ = 1.0f - (nian ? 0.036f : (dusk ? 0.022f : 0.028f)) * (std::fabs(s) - 0.5f) * a;
 
-    float stepZ = (nian ? 0.125f : 0.11f) * a;
-    float stepY = (nian ? 0.080f : 0.065f) * a;
+    float stepZ = (nian ? 0.125f : (dusk ? 0.095f : 0.11f)) * a;
+    float stepY = (nian ? 0.080f : (dusk ? 0.052f : 0.065f)) * a;
     float aLift = std::max(0.0f, s);
     float bLift = std::max(0.0f, -s);
     p.footFL = {0.0f, aLift * stepY,  c * stepZ};
@@ -242,11 +282,11 @@ inline ShuPose evalWalkPhase(float phase, float t, float speed01, float amp = 1.
     p.footFR = {0.0f, bLift * stepY, -c * stepZ};
     p.footBL = {0.0f, bLift * stepY, -c * stepZ};
 
-    p.tailWag = (nian ? -0.44f : -0.32f) * std::sin(phase - 0.65f) * lerpf(0.35f, 1.0f, a);
-    p.tailLift = ((nian ? 0.16f : 0.08f) + (nian ? 0.09f : 0.06f) * std::fabs(s)) * a;
-    p.hornWiggle = (nian ? 0.055f : 0.045f) * s * a;
+    p.tailWag = (nian ? -0.44f : (dusk ? -0.22f : -0.32f)) * std::sin(phase - 0.65f) * lerpf(0.35f, 1.0f, a);
+    p.tailLift = ((nian ? 0.16f : (dusk ? 0.04f : 0.08f)) + (nian ? 0.09f : (dusk ? 0.04f : 0.06f)) * std::fabs(s)) * a;
+    p.hornWiggle = (nian ? 0.055f : (dusk ? 0.032f : 0.045f)) * s * a;
     p.expr = FaceExpr::Default;
-    p.eyeOpen = 1.0f;
+    p.eyeOpen = dusk ? 0.90f : 1.0f;
     p.fxPhase = t;
     return p;
 }
@@ -256,16 +296,17 @@ inline ShuPose evalWalk(float t, float speed01, BeanId bean = BeanId::Shu) {
     return evalWalkPhase(t * walkFreq(speed01), t, speed01, 1.0f, bean);
 }
 
-// Airborne zoomie (Shu: pastel rainbow dash; Nian: fiery ember-comet charge!)
+// Airborne zoomie (Shu: pastel rainbow dash; Nian: fiery jet charge; Dusk: ink-wash brush hover-glide!)
 inline ShuPose evalRun(float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
-    float ph = t * (nian ? 16.0f : 14.5f);
+    const bool dusk = (bean == BeanId::Dusk);
+    float ph = t * (nian ? 16.0f : (dusk ? 13.0f : 14.5f));
     float hop = std::fabs(std::sin(ph * 0.5f));
-    p.bounceY = (nian ? 0.15f : 0.12f) + (nian ? 0.17f : 0.14f) * hop;
-    p.pitch = (nian ? -0.15f : -0.10f) + (nian ? 0.14f : 0.12f) * std::sin(ph * 0.5f);
-    p.roll = (nian ? 0.12f : 0.09f) * std::sin(ph * 0.5f);
-    p.squashY = 0.93f + (nian ? 0.10f : 0.08f) * hop;
+    p.bounceY = (nian ? 0.15f : (dusk ? 0.14f : 0.12f)) + (nian ? 0.17f : (dusk ? 0.10f : 0.14f)) * hop;
+    p.pitch = (nian ? -0.15f : (dusk ? -0.13f : -0.10f)) + (nian ? 0.14f : (dusk ? 0.09f : 0.12f)) * std::sin(ph * 0.5f);
+    p.roll = (nian ? 0.12f : (dusk ? 0.07f : 0.09f)) * std::sin(ph * 0.5f);
+    p.squashY = 0.93f + (nian ? 0.10f : (dusk ? 0.06f : 0.08f)) * hop;
     p.stretchXZ = 1.08f - 0.04f * hop;
 
     float f1 = std::sin(ph), f2 = std::cos(ph);
@@ -274,26 +315,27 @@ inline ShuPose evalRun(float t, BeanId bean = BeanId::Shu) {
     p.footBL = { 0.02f, 0.06f - 0.05f * f1, -0.11f + 0.06f * f2};
     p.footBR = {-0.02f, 0.06f + 0.05f * f1, -0.11f - 0.06f * f2};
 
-    p.tailWag = (nian ? 0.34f : 0.25f) * std::sin(ph * 0.5f - 0.5f);
-    p.tailLift = (nian ? 0.04f : -0.06f) + (nian ? 0.09f : 0.08f) * hop;
-    p.expr = FaceExpr::Happy;
+    p.tailWag = (nian ? 0.34f : (dusk ? 0.20f : 0.25f)) * std::sin(ph * 0.5f - 0.5f);
+    p.tailLift = (nian ? 0.04f : (dusk ? -0.02f : -0.06f)) + (nian ? 0.09f : (dusk ? 0.04f : 0.08f)) * hop;
+    p.expr = dusk ? FaceExpr::Pounce : FaceExpr::Happy;
     p.eyeOpen = 1.0f;
     p.fxRainbow = 1.0f;
     p.fxPhase = t;
     return p;
 }
 
-// Joyful Hop (Shu: gentle nose-up heart hop; Nian: fiery energetic double-bounce!)
+// Joyful Hop (Shu: gentle hearts; Nian: fiery double-bounce + fang; Dusk: shy tsundere bounce + floating Freelings!)
 inline ShuPose evalHappyHop(float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
-    float ph = t * (nian ? 7.8f : 6.8f);
+    const bool dusk = (bean == BeanId::Dusk);
+    float ph = t * (nian ? 7.8f : (dusk ? 6.0f : 6.8f));
     float arc = std::fabs(std::sin(ph));
-    p.bounceY = (nian ? 0.07f : 0.05f) + (nian ? 0.26f : 0.22f) * arc;
-    p.pitch = (nian ? 0.30f : 0.26f) + 0.10f * arc;
-    p.roll = (nian ? 0.12f : 0.07f) * std::sin(ph * 0.5f);
-    p.squashY = lerpf(nian ? 0.86f : 0.88f, nian ? 1.12f : 1.09f, arc);
-    p.stretchXZ = lerpf(nian ? 1.08f : 1.07f, nian ? 0.94f : 0.95f, arc);
+    p.bounceY = (nian ? 0.07f : (dusk ? 0.04f : 0.05f)) + (nian ? 0.26f : (dusk ? 0.17f : 0.22f)) * arc;
+    p.pitch = (nian ? 0.30f : (dusk ? 0.18f : 0.26f)) + (dusk ? 0.08f : 0.10f) * arc;
+    p.roll = (nian ? 0.12f : (dusk ? 0.09f : 0.07f)) * std::sin(ph * 0.5f);
+    p.squashY = lerpf(nian ? 0.86f : (dusk ? 0.90f : 0.88f), nian ? 1.12f : (dusk ? 1.07f : 1.09f), arc);
+    p.stretchXZ = lerpf(nian ? 1.08f : (dusk ? 1.05f : 1.07f), nian ? 0.94f : (dusk ? 0.96f : 0.95f), arc);
 
     float kick = std::sin(ph * 2.0f);
     p.footFL = { 0.01f, (nian ? 0.07f : 0.05f) * arc,  0.06f + (nian ? 0.04f : 0.03f) * kick};
@@ -301,12 +343,12 @@ inline ShuPose evalHappyHop(float t, BeanId bean = BeanId::Shu) {
     p.footBL = { 0.01f, 0.05f * arc, -0.02f - 0.02f * kick};
     p.footBR = {-0.01f, 0.05f * arc, -0.02f + 0.02f * kick};
 
-    p.tailWag = (nian ? 0.48f : 0.36f) * std::sin(ph);
-    p.tailLift = (nian ? 0.24f : 0.16f) + (nian ? 0.12f : 0.10f) * arc;
-    p.hornWiggle = (nian ? 0.09f : 0.07f) * arc;
+    p.tailWag = (nian ? 0.48f : (dusk ? 0.28f : 0.36f)) * std::sin(ph);
+    p.tailLift = (nian ? 0.24f : (dusk ? 0.12f : 0.16f)) + (nian ? 0.12f : 0.10f) * arc;
+    p.hornWiggle = (nian ? 0.09f : (dusk ? 0.05f : 0.07f)) * arc;
     p.expr = FaceExpr::Happy;
     p.eyeOpen = 1.0f;
-    p.blush = 0.45f;
+    p.blush = dusk ? 0.55f : 0.45f;
     p.fxHearts = 1.0f;
     p.fxPhase = t;
     return p;
@@ -315,12 +357,13 @@ inline ShuPose evalHappyHop(float t, BeanId bean = BeanId::Shu) {
 inline ShuPose evalClickBounce(float u, float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
+    const bool dusk = (bean == BeanId::Dusk);
     float peak = std::sin(clampf(u, 0.0f, 1.0f) * PI);
     float squish = std::sin(clampf(u, 0.0f, 1.0f) * TAU);
-    p.bounceY = (nian ? 0.30f : 0.24f) * peak;
-    p.pitch = (nian ? -0.22f : -0.18f) * peak + (nian ? 0.15f : 0.14f) * std::max(0.0f, squish);
+    p.bounceY = (nian ? 0.30f : (dusk ? 0.19f : 0.24f)) * peak;
+    p.pitch = (nian ? -0.22f : (dusk ? -0.14f : -0.18f)) * peak + (nian ? 0.15f : 0.14f) * std::max(0.0f, squish);
     p.roll = nian ? (0.11f * std::sin(clampf(u, 0.0f, 1.0f) * PI)) : 0.0f;
-    p.squashY = 1.0f + (nian ? 0.19f : 0.16f) * peak - 0.14f * std::max(0.0f, -squish);
+    p.squashY = 1.0f + (nian ? 0.19f : (dusk ? 0.13f : 0.16f)) * peak - 0.14f * std::max(0.0f, -squish);
     p.stretchXZ = 1.0f - 0.08f * peak + 0.10f * std::max(0.0f, -squish);
 
     const float pawY = (nian ? 0.13f : 0.12f) * peak;
@@ -330,8 +373,8 @@ inline ShuPose evalClickBounce(float u, float t, BeanId bean = BeanId::Shu) {
     p.footBL = { 0.02f * peak, 0.04f * peak, -0.06f * peak};
     p.footBR = {-0.02f * peak, 0.04f * peak, -0.06f * peak};
 
-    p.tailLift = (nian ? 0.36f : 0.28f) * peak;
-    p.tailWag = (nian ? 0.42f : 0.30f) * std::sin(u * TAU);
+    p.tailLift = (nian ? 0.36f : (dusk ? 0.20f : 0.28f)) * peak;
+    p.tailWag = (nian ? 0.42f : (dusk ? 0.22f : 0.30f)) * std::sin(u * TAU);
     p.expr = FaceExpr::Pounce;
     p.eyeOpen = 1.0f;
     p.fxSpark = peak;
@@ -375,27 +418,33 @@ inline ShuPose evalScrollRoll(float u, float dir, float t) {
 inline ShuPose evalLongStretch(float u, float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
+    const bool dusk = (bean == BeanId::Dusk);
     // Cute crouch anticipation (0..0.10) -> smooth stretch up (0.10..0.28) -> hold -> bouncy settle!
     float antic = std::sin(smoothstep(0.0f, 0.12f, u) * PI);
     float rise  = smoothstep(0.08f, 0.28f, u);
     float fall  = 1.0f - smoothstep(0.74f, 0.94f, u);
     float land  = std::sin(smoothstep(0.88f, 1.0f, u) * PI);
     float amt   = rise * fall;
-    float sway  = std::sin(t * 4.5f) * (nian ? 0.075f : 0.06f) * amt;
+    float sway  = std::sin(t * 4.5f) * (nian ? 0.075f : (dusk ? 0.032f : 0.06f)) * amt;
 
     p.longBean = amt;
     p.roll = sway;
-    // Nian LongBean (Ref 171521): proud slightly downward smug stare + cocky chest-paw swagger!
     if (nian) {
+        // Nian LongBean (Ref 171521): proud slightly downward smug stare + cocky chest-paw swagger!
         p.pitch = -0.085f * amt;
         p.eyeOpen = lerpf(1.0f, 0.94f, amt);
         p.tailLift = 0.14f * amt;
+    } else if (dusk) {
+        // Dusk LongBean: unimpressed reluctant scroll-stretch ("...stop pulling me")
+        p.pitch = -0.03f * amt;
+        p.eyeOpen = lerpf(0.90f, 0.84f, amt);
+        p.tailLift = 0.04f * amt;
     }
     p.squashY = 1.0f - 0.12f * antic - 0.09f * land + 0.04f * std::sin(t * 6.0f) * amt;
     p.stretchXZ = 1.0f + 0.08f * antic + 0.06f * land;
-    p.tailWag = (nian ? 0.20f : 0.12f) * std::sin(t * 3.0f);
+    p.tailWag = (nian ? 0.20f : (dusk ? 0.06f : 0.12f)) * std::sin(t * 3.0f);
     p.expr = FaceExpr::Default;
-    if (!nian) p.eyeOpen = 1.0f;
+    if (!nian && !dusk) p.eyeOpen = 1.0f;
     p.fxSpark = smoothstep(0.14f, 0.28f, u) * (1.0f - smoothstep(0.28f, 0.50f, u));
     p.fxPhase = t;
     return p;
@@ -404,23 +453,32 @@ inline ShuPose evalLongStretch(float u, float t, BeanId bean = BeanId::Shu) {
 inline ShuPose evalShock(float u, float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
+    const bool dusk = (bean == BeanId::Dusk);
     float decay = 1.0f - smoothstep(0.70f, 1.0f, u);
-    float shiver = std::sin(t * (nian ? 48.0f : 42.0f)) * (nian ? 0.068f : 0.055f) * decay;
+    float shiver = std::sin(t * (nian ? 48.0f : (dusk ? 46.0f : 42.0f))) * (nian ? 0.068f : (dusk ? 0.062f : 0.055f)) * decay;
 
-    // Nian pops up in startled surprise at the start before squashing down!
     if (nian) {
         float pop = std::sin(smoothstep(0.0f, 0.28f, u) * PI);
         p.bounceY = 0.16f * pop;
+    } else if (dusk) {
+        // Dusk Ref 213026: startled little recoil hop with raised stubby teal front paws!
+        float hop = std::sin(smoothstep(0.0f, 0.35f, u) * PI);
+        p.bounceY = 0.09f * hop;
     }
-    p.squashY = lerpf(1.0f, nian ? 0.75f : 0.78f, decay);
-    p.stretchXZ = lerpf(1.0f, nian ? 1.20f : 1.18f, decay);
+    p.squashY = lerpf(1.0f, nian ? 0.75f : (dusk ? 0.80f : 0.78f), decay);
+    p.stretchXZ = lerpf(1.0f, nian ? 1.20f : (dusk ? 1.16f : 1.18f), decay);
     p.roll = shiver;
-    p.pitch = -0.06f * decay;
-    p.footFL = { 0.09f * decay, 0.0f,  0.07f * decay};
-    p.footFR = {-0.09f * decay, 0.0f,  0.07f * decay};
+    p.pitch = (dusk ? 0.08f : -0.06f) * decay;
+    if (dusk) {
+        p.footFL = { 0.10f * decay, 0.14f * decay,  0.14f * decay};
+        p.footFR = {-0.10f * decay, 0.14f * decay,  0.14f * decay};
+    } else {
+        p.footFL = { 0.09f * decay, 0.0f,  0.07f * decay};
+        p.footFR = {-0.09f * decay, 0.0f,  0.07f * decay};
+    }
     p.footBL = { 0.08f * decay, 0.0f, -0.06f * decay};
     p.footBR = {-0.08f * decay, 0.0f, -0.06f * decay};
-    p.tailLift = (nian ? 0.34f : 0.25f) * decay;
+    p.tailLift = (nian ? 0.34f : (dusk ? 0.30f : 0.25f)) * decay;
     p.tailWag = shiver * (nian ? 4.2f : 4.0f);
     p.expr = FaceExpr::Shock;
     p.eyeOpen = 1.0f;
@@ -432,19 +490,22 @@ inline ShuPose evalShock(float u, float t, BeanId bean = BeanId::Shu) {
 inline ShuPose evalSleep(float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
     const bool nian = (bean == BeanId::Nian);
-    float breath = std::sin(t * (nian ? 1.35f : 1.45f));
+    const bool dusk = (bean == BeanId::Dusk);
+    float breath = std::sin(t * (nian ? 1.35f : (dusk ? 1.25f : 1.45f)));
     p.squashY = 0.87f + 0.038f * breath;
     p.stretchXZ = 1.08f - 0.022f * breath;
     p.pitch = -0.04f;
-    // Nian tilts cheek cozily onto her chili-pepper pillow (Ref 171539)!
+    // Nian leans onto chili pillow; Dusk curls cozily against rolled ink-painting scroll!
     if (nian) {
         p.roll = -0.085f + 0.015f * breath;
+    } else if (dusk) {
+        p.roll = -0.065f + 0.012f * breath;
     }
     p.footFL = {-0.03f, 0.025f, -0.025f};
     p.footFR = { 0.03f, 0.025f, -0.025f};
     p.footBL = {-0.02f, 0.025f,  0.025f};
     p.footBR = { 0.02f, 0.025f,  0.025f};
-    p.tailWag = (nian ? 0.09f : 0.06f) * std::sin(t * 0.9f);
+    p.tailWag = (nian ? 0.09f : (dusk ? 0.04f : 0.06f)) * std::sin(t * 0.9f);
     p.tailLift = -0.08f;
     p.expr = FaceExpr::Sleep;
     p.eyeOpen = 0.0f;
@@ -455,6 +516,21 @@ inline ShuPose evalSleep(float t, BeanId bean = BeanId::Shu) {
 
 inline ShuPose evalNod(float u, float t, BeanId bean = BeanId::Shu) {
     ShuPose p = ShuPose::rest();
+    if (bean == BeanId::Dusk) {
+        // Cool brief painter's nod ("...fine, whatever") with half-lidded aloof eyes
+        float nod = std::sin(clampf(u, 0.0f, 1.0f) * PI);
+        p.pitch = -0.15f * nod + 0.02f * (1.0f - nod);
+        p.squashY = 1.0f - 0.08f * nod;
+        p.stretchXZ = 1.0f + 0.04f * nod;
+        p.footFL = {-0.02f, 0.03f * nod, 0.02f};
+        p.footFR = { 0.02f, 0.03f * nod, 0.02f};
+        p.tailLift = 0.06f * nod;
+        p.expr = FaceExpr::Default;
+        p.eyeOpen = 0.88f - 0.25f * nod;
+        p.fxSpark = nod * 0.38f;
+        p.fxPhase = t;
+        return p;
+    }
     if (bean == BeanId::Nian) {
         // Confident brisk double-nod ("leave it to me!") with smug narrowed eyes
         float s2 = std::fabs(std::sin(clampf(u, 0.0f, 1.0f) * PI * 2.0f));

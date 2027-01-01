@@ -4,8 +4,8 @@
 101 ICON "shubean.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,4,3,0
- PRODUCTVERSION 0,4,3,0
+ FILEVERSION 0,5,0,0
+ PRODUCTVERSION 0,5,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -17,13 +17,13 @@ BEGIN
         BLOCK "080404b0"
         BEGIN
             VALUE "CompanyName", "Bilibili@Enys型量产机器人10021号"
-            VALUE "FileDescription", "龙泡泡桌面指针 (黍泡泡 / 年泡泡 · LongPaopao Cursor)"
-            VALUE "FileVersion", "0.4.3.0"
+            VALUE "FileDescription", "龙泡泡桌面指针(黍泡泡/年泡泡/夕泡泡·LongPaopao Cursor)"
+            VALUE "FileVersion", "0.5.0.0"
             VALUE "InternalName", "ShuBeanCursorDesktop"
             VALUE "LegalCopyright", "MIT License · Arknights Fan Project"
             VALUE "OriginalFilename", "ShuBeanCursorDesktop.exe"
             VALUE "ProductName", "龙泡泡桌面指针 · LongPaopao Cursor"
-            VALUE "ProductVersion", "0.4.3.0"
+            VALUE "ProductVersion", "0.5.0.0"
         END
     END
     BLOCK "VarFileInfo"

@@ -24,7 +24,6 @@
 #ifndef SHUBEAN_DESKTOP_ONLY
 #include <psapi.h>
 #endif
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #ifndef SHUBEAN_DESKTOP_ONLY
@@ -53,7 +52,6 @@
 #endif
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "advapi32.lib")
 #endif
 
 namespace {
@@ -72,8 +70,9 @@ enum MenuCmd : UINT {
     CMD_SIZE_150     = 1004,
     CMD_BEAN_SHU     = 1005,
     CMD_BEAN_NIAN    = 1006,
-    CMD_BEAN_TANGTANG = 1007,
-    CMD_SIZE_CUSTOM  = 1008,
+    CMD_BEAN_DUSK    = 1007,
+    CMD_SIZE_CUSTOM   = 1008,
+    CMD_BEAN_TANGTANG = 1009,
     CMD_STICKER      = 1010,
     CMD_HIDE_CAPTURE = 1013,
 
@@ -143,28 +142,29 @@ enum MenuCmd : UINT {
     CMD_DEMO_SHOCK   = 1023,
     CMD_DEMO_SLEEP   = 1024,
     CMD_DEMO_ZOOM    = 1025,
-    // Multi-monitor display rules (YUKITO derivative mod)
+    CMD_PAUSE        = 1030,
+    CMD_EXIT         = 1099,
+    // Multi-monitor & auto-start (YUKITO derivative mod)
     CMD_MON_ALL       = 1200,
     CMD_MON_CHECK_ALL = 1201,
     CMD_MON_CLEAR_ALL = 1202,
     CMD_AUTO_START    = 1203,
     CMD_MON_SLOT_BASE = 1210, // 1210..1241 for up to 32 monitors
-
-    CMD_PAUSE        = 1030,
-    CMD_EXIT         = 1099,
 };
 
 constexpr size_t MAX_MONITOR_SLOTS = 32;
 
 struct MonitorSlot {
-    int          index = 0;       // 1-based display index (left-to-right, top-to-bottom)
-    RECT         rc{};
-    bool         isPrimary = false;
-    std::wstring deviceName;      // e.g. L"\\.\DISPLAY2"
+    RECT rc{};
+    int index = 1;
+    bool isPrimary = false;
+    std::wstring deviceName;
 };
 
 struct AppConfig {
-    int  beanId           = 0;     // 0=Shu (黍泡泡), 1=Nian (年泡泡)
+    int  beanId           = 0;     // 0=Shu(黍泡泡), 1=Nian(年泡泡), 2=Dusk(夕泡泡), 3=TangTang(汤汤)
+    bool displayAllMonitors = true;
+    std::vector<std::wstring> enabledMonitors; // checked device names for 部分显示
     int  sizePct          = 100;   // 40..250 (100% = 204 logical px)
     int  behaviorMode     = 0;     // 0=Follow, 1=FreeRoam, 2=Stationary
     int  followDistPx     = 56;    // 30..400 logical px (default 56)
@@ -180,8 +180,6 @@ struct AppConfig {
     bool hideInCapture    = false;
     bool firstRunTipShown = false;
     bool paused           = false;
-    bool displayAllMonitors = true; // true = 全部显示(默认), false = 部分显示
-    std::vector<std::wstring> enabledMonitors; // checked device names for 部分显示
     std::vector<std::wstring> whitelist;
 };
 
@@ -241,13 +239,11 @@ struct AppState {
     shu::GameGuard::ZOrderTracker     zOrder;
     std::unique_ptr<shu::ShellWorker> shell;       // Serializes all Explorer RPCs off GUI thread
 
-    std::vector<MonitorSlot> monitors;
-    bool  monitorsDirty    = true;
-    bool  hiddenByMonitor  = false;
-
     float curAlpha     = 1.0f;
     bool  overlayShown = false;
     bool  running      = true;
+    std::vector<MonitorSlot> monitors;
+    bool  monitorsDirty = true;
 
     // One-shot "click desktop to park stationary bean" pick state
     bool  placePickActive      = false;
@@ -364,8 +360,46 @@ bool parseIniIntStrict(const wchar_t* s, int& outVal) {
     return true;
 }
 
+const wchar_t* beanNameCn(int beanId) {
+    if (beanId == 1) return L"年泡泡";
+    if (beanId == 2) return L"夕泡泡";
+    if (beanId == 3) return L"汤汤";
+    return L"黍泡泡";
+}
+
+const wchar_t* beanZoomieLabel(int beanId) {
+    if (beanId == 1) return L"喷火冲刺(Zoomie)";
+    if (beanId == 2) return L"泼墨冲刺(Zoomie)";
+    if (beanId == 3) return L"水雾冲刺(Zoomie)";
+    return L"彩虹冲刺(Zoomie)";
+}
+
+#ifndef SHUBEAN_DESKTOP_ONLY
+const char* beanNameEn(shu::BeanId bean) {
+    if (bean == shu::BeanId::Nian) return "Nian";
+    if (bean == shu::BeanId::Dusk) return "Dusk";
+    if (bean == shu::BeanId::TangTang) return "TangTang";
+    return "Shu";
+}
+#endif
+
 void loadConfig(AppConfig& cfg, const std::wstring& path) {
-    cfg.beanId           = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 2);
+    cfg.beanId           = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"BeanId", 0, path.c_str()), 0, 3);
+    cfg.displayAllMonitors = GetPrivateProfileIntW(L"ShuBean", L"DisplayAllMonitors", 1, path.c_str()) != 0;
+    cfg.enabledMonitors.clear();
+    {
+        wchar_t monBuf[2048]{};
+        GetPrivateProfileStringW(L"ShuBean", L"EnabledMonitors", L"", monBuf, static_cast<DWORD>(std::size(monBuf)), path.c_str());
+        std::wstring raw(monBuf);
+        size_t pos = 0;
+        while (pos < raw.size()) {
+            size_t next = raw.find(L';', pos);
+            std::wstring tok = raw.substr(pos, next == std::wstring::npos ? std::wstring::npos : next - pos);
+            if (!tok.empty()) cfg.enabledMonitors.push_back(tok);
+            if (next == std::wstring::npos) break;
+            pos = next + 1;
+        }
+    }
     wchar_t pctBuf[32]{};
     GetPrivateProfileStringW(L"ShuBean", L"SizePct", L"__MISSING__", pctBuf, static_cast<DWORD>(std::size(pctBuf)), path.c_str());
     if (std::wcscmp(pctBuf, L"__MISSING__") != 0) {
@@ -403,24 +437,6 @@ void loadConfig(AppConfig& cfg, const std::wstring& path) {
     cfg.silenceMode      = std::clamp<int>(GetPrivateProfileIntW(L"ShuBean", L"GameSilence", 1, path.c_str()), 0, 2);
     cfg.hideInCapture    = GetPrivateProfileIntW(L"ShuBean", L"HideInCapture", 0, path.c_str()) != 0;
     cfg.firstRunTipShown = GetPrivateProfileIntW(L"ShuBean", L"FirstRunTipShown", 0, path.c_str()) != 0;
-    cfg.displayAllMonitors = GetPrivateProfileIntW(L"ShuBean", L"DisplayAllMonitors", 1, path.c_str()) != 0;
-    cfg.enabledMonitors.clear();
-    wchar_t monBuf[1024]{};
-    DWORD nMonRead = GetPrivateProfileStringW(L"ShuBean", L"EnabledMonitors", L"", monBuf,
-                                              static_cast<DWORD>(std::size(monBuf)), path.c_str());
-    if (nMonRead > 0) {
-        std::wstring all(monBuf, nMonRead);
-        size_t pos = 0;
-        while (pos < all.size()) {
-            size_t comma = all.find(L',', pos);
-            std::wstring tok = (comma == std::wstring::npos) ? all.substr(pos) : all.substr(pos, comma - pos);
-            while (!tok.empty() && (tok.front() == L' ' || tok.front() == L'\t')) tok.erase(tok.begin());
-            while (!tok.empty() && (tok.back() == L' ' || tok.back() == L'\t')) tok.pop_back();
-            if (!tok.empty()) cfg.enabledMonitors.push_back(tok);
-            if (comma == std::wstring::npos) break;
-            pos = comma + 1;
-        }
-    }
     reloadWhitelistFromIni(cfg, path);
 }
 
@@ -483,6 +499,15 @@ bool saveConfig(const AppConfig& cfg, const std::wstring& path) {
         if (!WritePrivateProfileStringW(L"ShuBean", key, buf, path.c_str())) ok = false;
     };
     writeInt(L"BeanId", cfg.beanId);
+    writeInt(L"DisplayAllMonitors", cfg.displayAllMonitors ? 1 : 0);
+    {
+        std::wstring joined;
+        for (size_t i = 0; i < cfg.enabledMonitors.size(); ++i) {
+            if (i > 0) joined.push_back(L';');
+            joined += cfg.enabledMonitors[i];
+        }
+        if (!WritePrivateProfileStringW(L"ShuBean", L"EnabledMonitors", joined.c_str(), path.c_str())) ok = false;
+    }
     writeInt(L"SizePct", cfg.sizePct);
     writeInt(L"BehaviorMode", cfg.behaviorMode);
     writeInt(L"FollowDistPx", cfg.followDistPx);
@@ -499,19 +524,312 @@ bool saveConfig(const AppConfig& cfg, const std::wstring& path) {
     writeInt(L"StickerBorder", cfg.stickerBorder ? 1 : 0);
     writeInt(L"GameSilence", cfg.silenceMode);
     writeInt(L"HideInCapture", cfg.hideInCapture ? 1 : 0);
-    writeInt(L"DisplayAllMonitors", cfg.displayAllMonitors ? 1 : 0);
-    {
-        std::wstring joined;
-        for (size_t i = 0; i < cfg.enabledMonitors.size(); ++i) {
-            if (i > 0) joined.push_back(L',');
-            joined += cfg.enabledMonitors[i];
-        }
-        if (!WritePrivateProfileStringW(L"ShuBean", L"EnabledMonitors", joined.c_str(), path.c_str())) ok = false;
-    }
     // Note: Whitelist and FirstRunTipShown are persisted only by their dedicated handlers so external edits to
     // preferences.ini are never silently overwritten when toggling FPS/size/bean!
     return ok;
 }
+
+int logicalSizeFromPct(int sizePct) {
+    int clamped = std::clamp(sizePct, MIN_SIZE_PCT, MAX_SIZE_PCT);
+    return static_cast<int>(std::lround(BASE_LOGICAL_SIZE * (clamped / 100.0)));
+}
+
+float getDpiForPoint(int x, int y) {
+    POINT pt{x, y};
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    static auto fn = []() -> GetDpiForMonitorFn {
+        HMODULE mod = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!mod) mod = GetModuleHandleW(L"shcore.dll");
+        return mod ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(mod, "GetDpiForMonitor")) : nullptr;
+    }();
+    if (fn) {
+        UINT dx = 96, dy = 96;
+        if (SUCCEEDED(fn(mon, 0, &dx, &dy)) && dx > 0) {
+            return static_cast<float>(dx) / 96.0f;
+        }
+    }
+    return 1.0f;
+}
+
+shu::WorkBounds getWorkBoundsForPoint(int x, int y, int pixSize) {
+    shu::WorkBounds wb;
+    POINT pt{x, y};
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        return wb;
+    }
+    const RECT& wa = mi.rcWork;
+    const float padL = pixSize * 0.38f;
+    const float padR = pixSize * 0.38f;
+    const float padT = pixSize * 0.62f; // Covers upper Sleep Zzz extent (~0.612*pixSize) even at 510px (250%)
+    const float padB = pixSize * 0.22f;
+    wb.minX = static_cast<float>(wa.left) + padL;
+    wb.maxX = static_cast<float>(wa.right) - padR;
+    wb.minY = static_cast<float>(wa.top) + padT;
+    wb.maxY = static_cast<float>(wa.bottom) - padB;
+    if (wb.minX > wb.maxX) {
+        float mid = 0.5f * (static_cast<float>(wa.left) + static_cast<float>(wa.right));
+        wb.minX = wb.maxX = mid;
+    }
+    if (wb.minY > wb.maxY) {
+        float mid = 0.5f * (static_cast<float>(wa.top) + static_cast<float>(wa.bottom));
+        wb.minY = wb.maxY = mid;
+    }
+    wb.valid = true;
+    return wb;
+}
+
+// Outer-screen-edge visibility bounds for Follow mode:
+// - Uses rcMonitor (allows following naturally down to the taskbar & top tab bar)
+// - Unconstrained across shared multi-monitor seams (zero resistance when crossing displays)
+// - Edge margin m <= 0.58 * stopRadius guarantees hypot(m, m) <= 0.82 * stopRadius < stopRadius
+//   at every screen edge & corner, mathematically eliminating edge-bounce/teleport loops!
+shu::WorkBounds getFollowBoundsForPoint(int posX, int posY, int curX, int curY,
+                                        int pixSize, float followDistLogical, float dpi) {
+    shu::WorkBounds fb;
+    POINT posPt{posX, posY};
+    POINT curPt{curX, curY};
+    HMONITOR posMon = MonitorFromPoint(posPt, MONITOR_DEFAULTTONEAREST);
+    HMONITOR curMon = MonitorFromPoint(curPt, MONITOR_DEFAULTTONEAREST);
+    bool offAllMonitors = (MonitorFromPoint(posPt, MONITOR_DEFAULTTONULL) == nullptr);
+    if (posMon != curMon && !offAllMonitors) {
+        return fb; // Crossing between monitors -> leave completely unconstrained
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(posMon, &mi)) {
+        return fb;
+    }
+    const RECT& rc = mi.rcMonitor;
+    const float safeDpi = std::max(dpi, 0.5f);
+    const float stopR = shu::clampf(followDistLogical, 30.0f, 400.0f) * safeDpi;
+    const float m = std::min(static_cast<float>(pixSize) * 0.24f, stopR * 0.58f);
+
+    const int probeY = std::clamp(posY, static_cast<int>(rc.top), static_cast<int>(rc.bottom - 1));
+    const int probeX = std::clamp(posX, static_cast<int>(rc.left), static_cast<int>(rc.right - 1));
+    bool hasLeftMon   = (MonitorFromPoint(POINT{rc.left - 2, probeY}, MONITOR_DEFAULTTONULL) != nullptr);
+    bool hasRightMon  = (MonitorFromPoint(POINT{rc.right + 1, probeY}, MONITOR_DEFAULTTONULL) != nullptr);
+    bool hasTopMon    = (MonitorFromPoint(POINT{probeX, rc.top - 2}, MONITOR_DEFAULTTONULL) != nullptr);
+    bool hasBottomMon = (MonitorFromPoint(POINT{probeX, rc.bottom + 1}, MONITOR_DEFAULTTONULL) != nullptr);
+
+    fb.minX = hasLeftMon   ? -1e7f : (static_cast<float>(rc.left) + m);
+    fb.maxX = hasRightMon  ?  1e7f : (static_cast<float>(rc.right) - m);
+    fb.minY = hasTopMon    ? -1e7f : (static_cast<float>(rc.top) + m);
+    fb.maxY = hasBottomMon ?  1e7f : (static_cast<float>(rc.bottom) - m);
+    if (fb.minX > fb.maxX) {
+        float mid = 0.5f * (static_cast<float>(rc.left) + static_cast<float>(rc.right));
+        fb.minX = fb.maxX = mid;
+    }
+    if (fb.minY > fb.maxY) {
+        float mid = 0.5f * (static_cast<float>(rc.top) + static_cast<float>(rc.bottom));
+        fb.minY = fb.maxY = mid;
+    }
+    fb.valid = true;
+    return fb;
+}
+
+int computePixSize(const AppConfig& cfg, float dpi) {
+    return std::clamp(static_cast<int>(std::lround(logicalSizeFromPct(cfg.sizePct) * dpi)), 80, 520);
+}
+
+void destroySurface(AppState& app) {
+    if (app.memDC) {
+        if (app.oldBmp) SelectObject(app.memDC, app.oldBmp);
+        if (app.dibBmp) DeleteObject(app.dibBmp);
+        DeleteDC(app.memDC);
+    } else if (app.dibBmp) {
+        DeleteObject(app.dibBmp);
+    }
+    app.memDC = nullptr;
+    app.dibBmp = nullptr;
+    app.oldBmp = nullptr;
+    app.dibBits = nullptr;
+    app.bufW = 0;
+    app.bufH = 0;
+}
+
+// Transactional DIB surface creation: builds and validates new GDI resources before replacing
+// the previous working surface, eliminating null-pointer write crashes on allocation failure!
+bool ensureSurface(AppState& app, int w, int h, bool forceRecreate = false) {
+    if (!forceRecreate && app.bufW == w && app.bufH == h && app.memDC && app.dibBmp && app.dibBits) {
+        return true;
+    }
+    if (w <= 0 || h <= 0) return false;
+
+    HDC screenDC = GetDC(nullptr);
+    if (!screenDC) return false;
+    HDC newDC = CreateCompatibleDC(screenDC);
+    ReleaseDC(nullptr, screenDC);
+    if (!newDC) return false;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP newBmp = CreateDIBSection(newDC, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!newBmp || !bits) {
+        if (newBmp) DeleteObject(newBmp);
+        DeleteDC(newDC);
+        return false;
+    }
+
+    HGDIOBJ prevObj = SelectObject(newDC, newBmp);
+    if (!prevObj || prevObj == HGDI_ERROR) {
+        DeleteObject(newBmp);
+        DeleteDC(newDC);
+        return false;
+    }
+
+    destroySurface(app);
+    app.memDC = newDC;
+    app.dibBmp = newBmp;
+    app.oldBmp = static_cast<HBITMAP>(prevObj);
+    app.dibBits = static_cast<uint8_t*>(bits);
+    app.bufW = w;
+    app.bufH = h;
+    ++app.surfaceGen;
+    app.lastPresented = false;
+    return true;
+}
+
+HICON createBeanTrayIcon(shu::ShuRenderer& renderer, shu::BeanId bean, bool& outOwned) {
+    outOwned = false;
+    // Render oversized (128x128), auto-crop transparent margins around the bean,
+    // and downsample cleanly to 64x64 so the tray icon fills the slot edge-to-edge on high-DPI taskbars!
+    constexpr int SRC = 128;
+    constexpr int S   = 64;
+    std::vector<uint8_t> srcBgra(SRC * SRC * 4, 0);
+    shu::ShuPose p = shu::ShuPose::rest();
+    p.yaw = -0.35f;
+    shu::RenderOpts ro;
+    ro.bean = bean;
+    ro.width = SRC;
+    ro.height = SRC;
+    ro.scale = 1.25f;
+    ro.cameraElevDeg = 12.0f;
+    ro.stickerBorder = true;
+    ro.groundShadow = false;
+    ro.enableFx = false;
+    renderer.render(p, ro, srcBgra.data(), false);
+
+    int minX = SRC, minY = SRC, maxX = -1, maxY = -1;
+    for (int y = 0; y < SRC; ++y) {
+        const uint8_t* row = srcBgra.data() + static_cast<size_t>(y) * SRC * 4;
+        for (int x = 0; x < SRC; ++x) {
+            if (row[x * 4 + 3] > 8) {
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+
+    std::vector<uint8_t> bgra(S * S * 4, 0);
+    if (maxX >= minX && maxY >= minY) {
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        int side = std::max(bw, bh);
+        float paddedSide = static_cast<float>(side) * 1.03f;
+        float cx = 0.5f * static_cast<float>(minX + maxX + 1);
+        float cy = 0.5f * static_cast<float>(minY + maxY + 1);
+        float cropX0 = cx - 0.5f * paddedSide;
+        float cropY0 = cy - 0.5f * paddedSide;
+        float step = paddedSide / static_cast<float>(S);
+
+        for (int dy = 0; dy < S; ++dy) {
+            for (int dx = 0; dx < S; ++dx) {
+                float accB = 0.0f, accG = 0.0f, accR = 0.0f, accA = 0.0f;
+                for (int sy = 0; sy < 4; ++sy) {
+                    float fy = cropY0 + (static_cast<float>(dy) + (sy + 0.5f) * 0.25f) * step - 0.5f;
+                    int iy = std::clamp(static_cast<int>(std::lround(fy)), 0, SRC - 1);
+                    const uint8_t* srow = srcBgra.data() + static_cast<size_t>(iy) * SRC * 4;
+                    for (int sx = 0; sx < 4; ++sx) {
+                        float fx = cropX0 + (static_cast<float>(dx) + (sx + 0.5f) * 0.25f) * step - 0.5f;
+                        int ix = std::clamp(static_cast<int>(std::lround(fx)), 0, SRC - 1);
+                        if (fx >= -0.5f && fx <= SRC - 0.5f && fy >= -0.5f && fy <= SRC - 0.5f) {
+                            accB += srow[ix * 4 + 0];
+                            accG += srow[ix * 4 + 1];
+                            accR += srow[ix * 4 + 2];
+                            accA += srow[ix * 4 + 3];
+                        }
+                    }
+                }
+                constexpr float inv16 = 1.0f / 16.0f;
+                uint8_t* outPx = bgra.data() + (static_cast<size_t>(dy) * S + dx) * 4;
+                outPx[0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accB * inv16)), 0, 255));
+                outPx[1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accG * inv16)), 0, 255));
+                outPx[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accR * inv16)), 0, 255));
+                outPx[3] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accA * inv16)), 0, 255));
+            }
+        }
+    }
+
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = S;
+    bi.bV5Height = -S;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask   = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask  = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    void* bits = nullptr;
+    HDC hdc = GetDC(nullptr);
+    HBITMAP hColor = CreateDIBSection(hdc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, hdc);
+    if (!hColor || !bits) {
+        if (hColor) DeleteObject(hColor);
+        return LoadIconW(nullptr, IDI_APPLICATION);
+    }
+    std::memcpy(bits, bgra.data(), bgra.size());
+    HBITMAP hMask = CreateBitmap(S, S, 1, 1, nullptr);
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmMask = hMask;
+    ii.hbmColor = hColor;
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(hColor);
+    if (hMask) DeleteObject(hMask);
+    if (icon) {
+        outOwned = true;
+        return icon;
+    }
+    return LoadIconW(nullptr, IDI_APPLICATION);
+}
+
+void applyCaptureAffinity(AppState& app) {
+    if (!app.overlayHwnd) return;
+    // Avoid calling SetWindowDisplayAffinity unnecessarily when hideInCapture is disabled at startup!
+    if (!app.cfg.hideInCapture && !app.captureAffinityApplied) return;
+    DWORD aff = app.cfg.hideInCapture ? 0x00000011u : 0x00000000u;
+    if (SetWindowDisplayAffinity(app.overlayHwnd, aff)) {
+        app.captureAffinityApplied = app.cfg.hideInCapture;
+    }
+}
+
+void configureOverlayDwm(HWND hwnd) {
+    if (!hwnd) return;
+    // Disable DWM non-client rendering, transitions, and Win11 rounded-corner chrome on pure per-pixel layered popup
+    DWORD ncrp = 1; // DWMNCRP_DISABLED
+    DwmSetWindowAttribute(hwnd, 2 /*DWMWA_NCRENDERING_POLICY*/, &ncrp, sizeof(ncrp));
+    BOOL disableTrans = TRUE;
+    DwmSetWindowAttribute(hwnd, 3 /*DWMWA_TRANSITIONS_FORCEDISABLED*/, &disableTrans, sizeof(disableTrans));
+    DWORD cornerPref = 1; // DWMWCP_DONOTROUND
+    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
+}
+
 
 BOOL CALLBACK enumMonitorProc(HMONITOR hMon, HDC, LPRECT, LPARAM dwData) {
     auto* list = reinterpret_cast<std::vector<MonitorSlot>*>(dwData);
@@ -633,269 +951,11 @@ bool setAutoStartEnabled(bool enable) {
     return rc == ERROR_SUCCESS;
 }
 
-int logicalSizeFromPct(int sizePct) {
-    int clamped = std::clamp(sizePct, MIN_SIZE_PCT, MAX_SIZE_PCT);
-    return static_cast<int>(std::lround(BASE_LOGICAL_SIZE * (clamped / 100.0)));
-}
-
-float getDpiForPoint(int x, int y) {
-    POINT pt{x, y};
-    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-    using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-    static auto fn = []() -> GetDpiForMonitorFn {
-        HMODULE mod = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!mod) mod = GetModuleHandleW(L"shcore.dll");
-        return mod ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(mod, "GetDpiForMonitor")) : nullptr;
-    }();
-    if (fn) {
-        UINT dx = 96, dy = 96;
-        if (SUCCEEDED(fn(mon, 0, &dx, &dy)) && dx > 0) {
-            return static_cast<float>(dx) / 96.0f;
-        }
-    }
-    return 1.0f;
-}
-
-shu::WorkBounds getWorkBoundsForPoint(int x, int y, int pixSize) {
-    shu::WorkBounds wb;
-    POINT pt{x, y};
-    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    if (!GetMonitorInfoW(mon, &mi)) {
-        return wb;
-    }
-    const RECT& wa = mi.rcWork;
-    const float padL = pixSize * 0.38f;
-    const float padR = pixSize * 0.38f;
-    const float padT = pixSize * 0.62f; // Covers upper Sleep Zzz extent (~0.612*pixSize) even at 510px (250%)
-    const float padB = pixSize * 0.22f;
-    wb.minX = static_cast<float>(wa.left) + padL;
-    wb.maxX = static_cast<float>(wa.right) - padR;
-    wb.minY = static_cast<float>(wa.top) + padT;
-    wb.maxY = static_cast<float>(wa.bottom) - padB;
-    if (wb.minX > wb.maxX) {
-        float mid = 0.5f * (static_cast<float>(wa.left) + static_cast<float>(wa.right));
-        wb.minX = wb.maxX = mid;
-    }
-    if (wb.minY > wb.maxY) {
-        float mid = 0.5f * (static_cast<float>(wa.top) + static_cast<float>(wa.bottom));
-        wb.minY = wb.maxY = mid;
-    }
-    wb.valid = true;
-    return wb;
-}
-
-int computePixSize(const AppConfig& cfg, float dpi) {
-    return std::clamp(static_cast<int>(std::lround(logicalSizeFromPct(cfg.sizePct) * dpi)), 80, 520);
-}
-
-void destroySurface(AppState& app) {
-    if (app.memDC) {
-        if (app.oldBmp) SelectObject(app.memDC, app.oldBmp);
-        if (app.dibBmp) DeleteObject(app.dibBmp);
-        DeleteDC(app.memDC);
-    } else if (app.dibBmp) {
-        DeleteObject(app.dibBmp);
-    }
-    app.memDC = nullptr;
-    app.dibBmp = nullptr;
-    app.oldBmp = nullptr;
-    app.dibBits = nullptr;
-    app.bufW = 0;
-    app.bufH = 0;
-}
-
-// Transactional DIB surface creation: builds and validates new GDI resources before replacing
-// the previous working surface, eliminating null-pointer write crashes on allocation failure!
-bool ensureSurface(AppState& app, int w, int h, bool forceRecreate = false) {
-    if (!forceRecreate && app.bufW == w && app.bufH == h && app.memDC && app.dibBmp && app.dibBits) {
-        return true;
-    }
-    if (w <= 0 || h <= 0) return false;
-
-    HDC screenDC = GetDC(nullptr);
-    if (!screenDC) return false;
-    HDC newDC = CreateCompatibleDC(screenDC);
-    ReleaseDC(nullptr, screenDC);
-    if (!newDC) return false;
-
-    BITMAPINFO bmi{};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h;
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    void* bits = nullptr;
-    HBITMAP newBmp = CreateDIBSection(newDC, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!newBmp || !bits) {
-        if (newBmp) DeleteObject(newBmp);
-        DeleteDC(newDC);
-        return false;
-    }
-
-    HGDIOBJ prevObj = SelectObject(newDC, newBmp);
-    if (!prevObj || prevObj == HGDI_ERROR) {
-        DeleteObject(newBmp);
-        DeleteDC(newDC);
-        return false;
-    }
-
-    destroySurface(app);
-    app.memDC = newDC;
-    app.dibBmp = newBmp;
-    app.oldBmp = static_cast<HBITMAP>(prevObj);
-    app.dibBits = static_cast<uint8_t*>(bits);
-    app.bufW = w;
-    app.bufH = h;
-    ++app.surfaceGen;
-    app.lastPresented = false;
-    return true;
-}
-
-HICON createBeanTrayIcon(shu::ShuRenderer& renderer, shu::BeanId bean, bool& outOwned) {
-    outOwned = false;
-    // Render oversized (128x128), auto-crop transparent margins around the bean,
-    // and downsample cleanly to 64x64 so the tray icon fills the slot edge-to-edge on high-DPI taskbars!
-    constexpr int SRC = 128;
-    constexpr int S   = 64;
-    std::vector<uint8_t> srcBgra(SRC * SRC * 4, 0);
-    shu::ShuPose p = shu::ShuPose::rest();
-    p.yaw = -0.35f;
-    shu::RenderOpts ro;
-    ro.bean = bean;
-    ro.width = SRC;
-    ro.height = SRC;
-    ro.scale = 1.25f;
-    ro.cameraElevDeg = 12.0f;
-    ro.stickerBorder = true;
-    ro.groundShadow = false;
-    ro.enableFx = false;
-    renderer.render(p, ro, srcBgra.data(), false);
-
-    // Tight alpha bounding box
-    int minX = SRC, minY = SRC, maxX = -1, maxY = -1;
-    for (int y = 0; y < SRC; ++y) {
-        const uint8_t* row = srcBgra.data() + static_cast<size_t>(y) * SRC * 4;
-        for (int x = 0; x < SRC; ++x) {
-            if (row[x * 4 + 3] > 8) {
-                if (x < minX) minX = x;
-                if (y < minY) minY = y;
-                if (x > maxX) maxX = x;
-                if (y > maxY) maxY = y;
-            }
-        }
-    }
-
-    std::vector<uint8_t> bgra(S * S * 4, 0);
-    if (maxX >= minX && maxY >= minY) {
-        int bw = maxX - minX + 1;
-        int bh = maxY - minY + 1;
-        int side = std::max(bw, bh);
-        // Tiny 2px breathing room so sticker border never touches the hard edge
-        float paddedSide = static_cast<float>(side) * 1.03f;
-        float cx = 0.5f * static_cast<float>(minX + maxX + 1);
-        float cy = 0.5f * static_cast<float>(minY + maxY + 1);
-        float cropX0 = cx - 0.5f * paddedSide;
-        float cropY0 = cy - 0.5f * paddedSide;
-        float step = paddedSide / static_cast<float>(S);
-
-        // 4x4 supersampled bilinear box filter in premultiplied BGRA space
-        for (int dy = 0; dy < S; ++dy) {
-            for (int dx = 0; dx < S; ++dx) {
-                float accB = 0.0f, accG = 0.0f, accR = 0.0f, accA = 0.0f;
-                for (int sy = 0; sy < 4; ++sy) {
-                    float fy = cropY0 + (static_cast<float>(dy) + (sy + 0.5f) * 0.25f) * step - 0.5f;
-                    int iy = std::clamp(static_cast<int>(std::lround(fy)), 0, SRC - 1);
-                    const uint8_t* srow = srcBgra.data() + static_cast<size_t>(iy) * SRC * 4;
-                    for (int sx = 0; sx < 4; ++sx) {
-                        float fx = cropX0 + (static_cast<float>(dx) + (sx + 0.5f) * 0.25f) * step - 0.5f;
-                        int ix = std::clamp(static_cast<int>(std::lround(fx)), 0, SRC - 1);
-                        if (fx >= -0.5f && fx <= SRC - 0.5f && fy >= -0.5f && fy <= SRC - 0.5f) {
-                            accB += srow[ix * 4 + 0];
-                            accG += srow[ix * 4 + 1];
-                            accR += srow[ix * 4 + 2];
-                            accA += srow[ix * 4 + 3];
-                        }
-                    }
-                }
-                constexpr float inv16 = 1.0f / 16.0f;
-                uint8_t* outPx = bgra.data() + (static_cast<size_t>(dy) * S + dx) * 4;
-                outPx[0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accB * inv16)), 0, 255));
-                outPx[1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accG * inv16)), 0, 255));
-                outPx[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accR * inv16)), 0, 255));
-                outPx[3] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(accA * inv16)), 0, 255));
-            }
-        }
-    }
-
-    BITMAPV5HEADER bi{};
-    bi.bV5Size = sizeof(bi);
-    bi.bV5Width = S;
-    bi.bV5Height = -S;
-    bi.bV5Planes = 1;
-    bi.bV5BitCount = 32;
-    bi.bV5Compression = BI_BITFIELDS;
-    bi.bV5RedMask   = 0x00FF0000;
-    bi.bV5GreenMask = 0x0000FF00;
-    bi.bV5BlueMask  = 0x000000FF;
-    bi.bV5AlphaMask = 0xFF000000;
-
-    void* bits = nullptr;
-    HDC dc = GetDC(nullptr);
-    HBITMAP hColor = dc ? CreateDIBSection(dc, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
-    if (dc) ReleaseDC(nullptr, dc);
-    if (!hColor || !bits) {
-        if (hColor) DeleteObject(hColor);
-        return LoadIconW(nullptr, IDI_APPLICATION);
-    }
-
-    std::memcpy(bits, bgra.data(), bgra.size());
-    // Zero-initialized 1bpp AND mask (passing nullptr leaves uninitialized GDI heap bits that can make the icon invisible!)
-    std::vector<uint8_t> maskBits(static_cast<size_t>((S + 7) / 8) * S, 0);
-    HBITMAP hMask = CreateBitmap(S, S, 1, 1, maskBits.data());
-    ICONINFO ii{};
-    ii.fIcon = TRUE;
-    ii.hbmMask = hMask;
-    ii.hbmColor = hColor;
-    HICON icon = CreateIconIndirect(&ii);
-    DeleteObject(hColor);
-    if (hMask) DeleteObject(hMask);
-    if (icon) {
-        outOwned = true;
-        return icon;
-    }
-    return LoadIconW(nullptr, IDI_APPLICATION);
-}
-
-void applyCaptureAffinity(AppState& app) {
-    if (!app.overlayHwnd) return;
-    // Avoid calling SetWindowDisplayAffinity unnecessarily when hideInCapture is disabled at startup!
-    if (!app.cfg.hideInCapture && !app.captureAffinityApplied) return;
-    DWORD aff = app.cfg.hideInCapture ? 0x00000011u : 0x00000000u;
-    if (SetWindowDisplayAffinity(app.overlayHwnd, aff)) {
-        app.captureAffinityApplied = app.cfg.hideInCapture;
-    }
-}
-
-void configureOverlayDwm(HWND hwnd) {
-    if (!hwnd) return;
-    // Disable DWM non-client rendering, transitions, and Win11 rounded-corner chrome on pure per-pixel layered popup
-    DWORD ncrp = 1; // DWMNCRP_DISABLED
-    DwmSetWindowAttribute(hwnd, 2 /*DWMWA_NCRENDERING_POLICY*/, &ncrp, sizeof(ncrp));
-    BOOL disableTrans = TRUE;
-    DwmSetWindowAttribute(hwnd, 3 /*DWMWA_TRANSITIONS_FORCEDISABLED*/, &disableTrans, sizeof(disableTrans));
-    DWORD cornerPref = 1; // DWMWCP_DONOTROUND
-    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &cornerPref, sizeof(cornerPref));
-}
-
 void setDefaultTrayTip(NOTIFYICONDATAW& nid, int beanId) {
     WBuf tipInit(nid.szTip, std::size(nid.szTip));
-    tipInit.append(beanId == 1
-        ? L"龙泡泡桌面指针 (年泡泡 · 双击暂停 / 右键菜单)"
-        : L"龙泡泡桌面指针 (黍泡泡 · 双击暂停 / 右键菜单)");
+    tipInit.append(L"龙泡泡桌面指针(");
+    tipInit.append(beanNameCn(beanId));
+    tipInit.append(L"·双击暂停/右键菜单)");
 }
 
 bool parseSizePctText(const wchar_t* s, int& outPct) {
@@ -1230,7 +1290,8 @@ void showTrayMenu(AppState& app) {
     HMENU hBean = CreatePopupMenu();
     AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 0 ? MF_CHECKED : 0), CMD_BEAN_SHU,  L"黍泡泡(Shu Bean)");
     AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 1 ? MF_CHECKED : 0), CMD_BEAN_NIAN, L"年泡泡(Nian Bean)");
-    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 2 ? MF_CHECKED : 0), CMD_BEAN_TANGTANG, L"汤汤 (山团团)");
+    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 2 ? MF_CHECKED : 0), CMD_BEAN_DUSK, L"夕泡泡(Dusk Bean)");
+    AppendMenuW(hBean, MF_STRING | (app.cfg.beanId == 3 ? MF_CHECKED : 0), CMD_BEAN_TANGTANG, L"汤汤 (山团团)");
 
     HMENU hMode = CreatePopupMenu();
     AppendMenuW(hMode, MF_STRING | (app.cfg.behaviorMode == 0 ? MF_CHECKED : 0), CMD_MODE_FOLLOW, L"跟随鼠标(默认)");
@@ -1326,7 +1387,7 @@ void showTrayMenu(AppState& app) {
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_LONG,  L"经典拉长豆(Long Bean)");
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_NOD,   L"点头嗯。");
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SHOCK, L"惊吓炸毛(O O)");
-    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  app.cfg.beanId == 2 ? L"冰水冲刺(Zoomie)" : (app.cfg.beanId == 1 ? L"喷火冲刺(Zoomie)" : L"彩虹冲刺(Zoomie)"));
+    AppendMenuW(hDemo, MF_STRING, CMD_DEMO_ZOOM,  beanZoomieLabel(app.cfg.beanId));
     AppendMenuW(hDemo, MF_STRING, CMD_DEMO_SLEEP, L"慢慢犯困入睡(过渡演示)");
 
     wchar_t modeLabel[64];
@@ -1379,7 +1440,13 @@ void showTrayMenu(AppState& app) {
         opBuf.append(L"%)");
     }
 
-    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),    app.cfg.beanId == 2 ? L"龙泡泡形象(汤汤·山团团)" : (app.cfg.beanId == 1 ? L"龙泡泡形象(年泡泡)" : L"龙泡泡形象(黍泡泡)"));
+    wchar_t beanLabel[64];
+    WBuf bnb(beanLabel, std::size(beanLabel));
+    bnb.append(L"龙泡泡形象(");
+    bnb.append(beanNameCn(app.cfg.beanId));
+    bnb.append(L")");
+
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hBean),    beanLabel);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hMode),    modeLabel);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDist),    distLabel);
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSize),    sizeLabel);
@@ -1391,7 +1458,6 @@ void showTrayMenu(AppState& app) {
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hDemo),    L"动作演示(中键=拉长豆)");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING | (app.cfg.stickerBorder ? MF_CHECKED : 0), CMD_STICKER,      L"贴纸白边");
-    // 多显示器规则：全部显示 / 部分显示（二级菜单支持多选）
     refreshMonitors(app);
     HMENU hPartialMon = CreatePopupMenu();
     for (size_t i = 0; i < app.monitors.size(); ++i) {
@@ -1476,8 +1542,8 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     switch (msg) {
         case WM_DISPLAYCHANGE:
-            app.dpiDirty = true;
             app.monitorsDirty = true;
+            app.dpiDirty = true;
             return 0;
         case WM_INPUT: {
             UINT size = 0;
@@ -1538,8 +1604,11 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             switch (LOWORD(wp)) {
                 case CMD_BEAN_SHU:
                 case CMD_BEAN_NIAN:
+                case CMD_BEAN_DUSK:
                 case CMD_BEAN_TANGTANG: {
-                    int nextId = (LOWORD(wp) == CMD_BEAN_TANGTANG) ? 2 : ((LOWORD(wp) == CMD_BEAN_NIAN) ? 1 : 0);
+                    int nextId = (LOWORD(wp) == CMD_BEAN_TANGTANG) ? 3
+                               : ((LOWORD(wp) == CMD_BEAN_DUSK) ? 2
+                               : ((LOWORD(wp) == CMD_BEAN_NIAN) ? 1 : 0));
                     if (app.cfg.beanId != nextId) {
                         app.cfg.beanId = nextId;
                         changed = true;
@@ -1728,10 +1797,16 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     applyCaptureAffinity(app);
                     changed = true;
                     break;
+
+                case CMD_DEMO_HAPPY: app.controller.triggerDemo(shu::ClipId::HappyHop, 2.8f); break;
+                case CMD_DEMO_LONG:  app.controller.triggerDemo(shu::ClipId::LongStretch, 3.0f); break;
+                case CMD_DEMO_NOD:   app.controller.triggerDemo(shu::ClipId::Nod, 1.4f); break;
+                case CMD_DEMO_SHOCK: app.controller.triggerDemo(shu::ClipId::Shock, 1.8f); break;
+                case CMD_DEMO_ZOOM:  app.controller.triggerDemo(shu::ClipId::Run, 2.4f); break;
+                case CMD_DEMO_SLEEP: app.controller.triggerDemo(shu::ClipId::Sleep, 4.0f); break;
                 case CMD_AUTO_START:
                     setAutoStartEnabled(!isAutoStartEnabled());
                     break;
-
                 case CMD_MON_ALL:
                     app.cfg.displayAllMonitors = true;
                     changed = true;
@@ -1750,13 +1825,6 @@ LRESULT CALLBACK inputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     app.cfg.enabledMonitors.clear();
                     changed = true;
                     break;
-
-                case CMD_DEMO_HAPPY: app.controller.triggerDemo(shu::ClipId::HappyHop, 2.8f); break;
-                case CMD_DEMO_LONG:  app.controller.triggerDemo(shu::ClipId::LongStretch, 3.0f); break;
-                case CMD_DEMO_NOD:   app.controller.triggerDemo(shu::ClipId::Nod, 1.4f); break;
-                case CMD_DEMO_SHOCK: app.controller.triggerDemo(shu::ClipId::Shock, 1.8f); break;
-                case CMD_DEMO_ZOOM:  app.controller.triggerDemo(shu::ClipId::Run, 2.4f); break;
-                case CMD_DEMO_SLEEP: app.controller.triggerDemo(shu::ClipId::Sleep, 4.0f); break;
                 case CMD_PAUSE:      app.cfg.paused = !app.cfg.paused; break;
                 case CMD_EXIT:       app.running = false; PostQuitMessage(0); break;
                 default: {
@@ -1795,11 +1863,9 @@ LRESULT CALLBACK overlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_DISPLAYCHANGE) {
+        if (g_app) g_app->monitorsDirty = true;
         // Refresh DPI on display topology/scaling change without bypassing monitor-seam hysteresis
-        if (g_app) {
-            g_app->dpiDirty = true;
-            g_app->monitorsDirty = true;
-        }
+        if (g_app) g_app->dpiDirty = true;
         return 0;
     }
     if (msg == WM_NCDESTROY) {
@@ -1933,7 +1999,7 @@ int runBenchmark(shu::BeanId bean) {
             ramMb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
         }
         std::printf("Benchmark [%s] (%dx%d, %d frames): avg=%.2f ms/frame (%.1f FPS max), worst=%.2f ms, WorkingSet=%.2f MB, VRAM=0 MiB\n",
-                    bean == shu::BeanId::Nian ? "Nian" : "Shu", S, S, N, sumMs / N, 1000.0 / (sumMs / N), worstMs, ramMb);
+                    beanNameEn(bean), S, S, N, sumMs / N, 1000.0 / (sumMs / N), worstMs, ramMb);
     };
 
     benchSize(204);
@@ -1968,7 +2034,7 @@ int runBenchmark(shu::BeanId bean) {
             if (dt > worstMs) worstMs = dt;
         }
         std::printf("Benchmark Sleep [%s] (%dx%d, %d frames, dirtyRectZzz): avg=%.3f ms/frame (%.1f FPS max), worst=%.2f ms\n",
-                    bean == shu::BeanId::Nian ? "Nian" : "Shu", S, S, N, sumMs / N, 1000.0 / (sumMs / N), worstMs);
+                    beanNameEn(bean), S, S, N, sumMs / N, 1000.0 / (sumMs / N), worstMs);
     }
 
     // Idle mode benchmark at 150% DPI (306x306) with body reuse + unchanged-frame output skip!
@@ -2002,7 +2068,7 @@ int runBenchmark(shu::BeanId bean) {
             if (dt > worstMs) worstMs = dt;
         }
         std::printf("Benchmark Idle [%s] (%dx%d, %d frames, cache+skip): avg=%.3f ms/frame (skipped=%d/%d), worst=%.2f ms\n",
-                    bean == shu::BeanId::Nian ? "Nian" : "Shu", S, S, N, sumMs / N, skipped, N, worstMs);
+                    beanNameEn(bean), S, S, N, sumMs / N, skipped, N, worstMs);
     }
     return 0;
 }
@@ -2018,6 +2084,8 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--nian") == 0) {
             cliBean = shu::BeanId::Nian;
+        } else if (std::strcmp(argv[i], "--dusk") == 0) {
+            cliBean = shu::BeanId::Dusk;
         } else if (std::strcmp(argv[i], "--preview-sheet") == 0 && i + 1 < argc) {
             previewOut = argv[++i];
         } else if (std::strcmp(argv[i], "--benchmark") == 0) {
@@ -2131,8 +2199,6 @@ int main(int argc, char** argv) {
         infoB.append(L"右键右下角托盘图标(或在^隐藏图标里)可调帧率/尺寸/形象；再次双击exe也能直接弹出设置菜单。");
     }
 
-    refreshMonitors(app);
-
     POINT lastValidCur{400, 400};
     GetCursorPos(&lastValidCur);
     app.controller.reset(static_cast<float>(lastValidCur.x), static_cast<float>(lastValidCur.y));
@@ -2159,11 +2225,13 @@ int main(int argc, char** argv) {
                                                    computePixSize(app.cfg, dpi));
         app.controller.onBehaviorModeChanged(static_cast<shu::BehaviorMode>(app.cfg.behaviorMode), wb);
     } else {
-        // Clamp initial Follow spawn strictly inside cursor monitor's work area (prevents off-screen start on left edge!)
-        shu::WorkBounds wb = getWorkBoundsForPoint(lastValidCur.x, lastValidCur.y, computePixSize(app.cfg, dpi));
-        if (wb.valid) {
-            app.controller.setPosition(shu::clampf(app.controller.posX, wb.minX, wb.maxX),
-                                       shu::clampf(app.controller.posY, wb.minY, wb.maxY));
+        // Clamp initial Follow spawn strictly inside cursor monitor's Follow bounds (prevents off-screen start on left edge!)
+        shu::WorkBounds fb = getFollowBoundsForPoint(
+            lastValidCur.x, lastValidCur.y, lastValidCur.x, lastValidCur.y,
+            computePixSize(app.cfg, dpi), static_cast<float>(app.cfg.followDistPx), dpi);
+        if (fb.valid) {
+            app.controller.setPosition(shu::clampf(app.controller.posX, fb.minX, fb.maxX),
+                                       shu::clampf(app.controller.posY, fb.minY, fb.maxY));
         }
     }
     app.dpiDirty = false;
@@ -2208,17 +2276,11 @@ int main(int argc, char** argv) {
         float dt = std::chrono::duration<float>(frameStart - lastTime).count();
         lastTime = frameStart;
 
-        POINT cur = lastValidCur;
-        if (GetCursorPos(&cur)) {
-            lastValidCur = cur;
-        }
-
-        bool allowedMon = isCursorOnAllowedMonitor(app, cur);
+        POINT curCheck{};
+        GetCursorPos(&curCheck);
+        bool allowedMon = isCursorOnAllowedMonitor(app, curCheck);
         bool hideNow = app.cfg.paused || !allowedMon || (app.cfg.silenceMode != 0 && app.shell && app.shell->shouldSilence());
         if (hideNow) {
-            if (!allowedMon) {
-                app.hiddenByMonitor = true;
-            }
             if (app.placePickActive) {
                 cancelPlacePick(app, true);
             }
@@ -2236,17 +2298,13 @@ int main(int argc, char** argv) {
             DWORD wakeMask = (app.sizeDlgHwnd && IsWindow(app.sizeDlgHwnd))
                 ? (QS_KEY | QS_MOUSEBUTTON | QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER | QS_PAINT)
                 : (QS_POSTMESSAGE | QS_SENDMESSAGE | QS_TIMER);
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, allowedMon ? 50 : 40, wakeMask);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, wakeMask);
             continue;
         }
 
-        if (app.hiddenByMonitor) {
-            // Re-entering an allowed monitor: snap smoothly to cursor (in follow mode) & refresh DPI
-            if (app.cfg.behaviorMode == 0) {
-                app.controller.reset(static_cast<float>(cur.x), static_cast<float>(cur.y));
-            }
-            app.dpiDirty = true;
-            app.hiddenByMonitor = false;
+        POINT cur = lastValidCur;
+        if (GetCursorPos(&cur)) {
+            lastValidCur = cur;
         }
 
         // Scale follows the monitor Shu Bean stands on (16 px hysteresis prevents border flicker!)
@@ -2333,9 +2391,14 @@ int main(int argc, char** argv) {
         const float activeFollowDist = app.placePickActive
             ? 36.0f
             : static_cast<float>(app.cfg.followDistPx);
+        const shu::WorkBounds activeBounds = (activeBehavior == shu::BehaviorMode::Follow)
+            ? getFollowBoundsForPoint(static_cast<int>(std::floor(app.controller.posX)),
+                                      static_cast<int>(std::floor(app.controller.posY)),
+                                      cur.x, cur.y, pixSize, activeFollowDist, dpi)
+            : workBounds;
         app.controller.update(dt, in, dpi,
                               app.cfg.speedMode == 1 ? shu::SpeedMode::Turbo : shu::SpeedMode::Normal,
-                              activeBean, activeBehavior, activeFollowDist, workBounds);
+                              activeBean, activeBehavior, activeFollowDist, activeBounds);
 
         // Fast, non-blocking cursor probe directly on GUI thread (zero Explorer IPC!)
         shu::CursorState curState = app.cursorGuard.probeCursor();
@@ -2477,7 +2540,9 @@ int main(int argc, char** argv) {
             double realFps = fpsFrames * 1000.0 / elapsedFpsMs;
             double avgRender = renderMsSum / fpsFrames;
             WBuf tb(app.nid.szTip, std::size(app.nid.szTip));
-            tb.append(activeBean == shu::BeanId::Nian ? L"龙泡泡 (年泡泡) · " : L"龙泡泡 (黍泡泡) · ");
+            tb.append(L"龙泡泡(");
+            tb.append(beanNameCn(static_cast<int>(activeBean)));
+            tb.append(L")·");
             tb.appendInt(static_cast<long long>(std::llround(realFps)));
             tb.append(L" FPS · ");
             tb.appendFixed1(avgRender);
