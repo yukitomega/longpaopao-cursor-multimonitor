@@ -1135,11 +1135,11 @@ private:
         Vec3 p3Long{wag * 0.26f, 0.27f + tLift * 0.12f, -0.64f};
 
         if (isTT) {
-            // TangTang (山团团): cute squishy mochi ball plushie!
-            pHead_    = lerp3(Vec3{0.0f, 0.505f, 0.03f}, Vec3{0.0f, 0.74f, 0.03f}, longAmt_);
+            // TangTang (山团团): thick round-disc pillow plushie (圆饼抱枕形) with separated pinched-root tail!
+            pHead_    = lerp3(Vec3{0.0f, 0.485f, 0.02f}, Vec3{0.0f, 0.72f, 0.02f}, longAmt_);
             pMid_     = pHead_;
-            pRump_    = lerp3(Vec3{0.0f, 0.24f, -0.32f}, Vec3{0.0f, 0.28f, -0.30f}, longAmt_);
-            pTailTip_ = lerp3(Vec3{wag * 0.12f, 0.13f, -0.70f}, Vec3{wag * 0.12f, 0.17f, -0.68f}, longAmt_);
+            pRump_    = lerp3(Vec3{0.0f, 0.255f, -0.335f}, Vec3{0.0f, 0.295f, -0.325f}, longAmt_);
+            pTailTip_ = lerp3(Vec3{wag * 0.14f, 0.145f, -0.755f}, Vec3{wag * 0.14f, 0.185f, -0.745f}, longAmt_);
             ttTop_    = Vec3{0.0f, lerpf(0.0f, 0.46f, longAmt_), 0.0f};
         } else {
             pHead_    = lerp3(p0Norm, p0Long, longAmt_);
@@ -1217,7 +1217,7 @@ private:
             Vec3 ttTagWidthZ = normalize(cross(ttTagNormal, ttTagDown));
             ttTagNormal = normalize(cross(ttTagDown, ttTagWidthZ));
             leftTagBasis_ = {ttTagNormal, -ttTagDown, ttTagWidthZ};
-            nianBeadCenter_ = ttTop_ + Vec3{-0.47f, 0.88f, 0.12f};
+            nianBeadCenter_ = ttTop_ + Vec3{-0.49f, 0.85f, 0.065f};
             leftTagAnchor_ = nianBeadCenter_ + ttTagDown * 0.050f;
             nianCordCap_ = Capsule8(nianBeadCenter_, leftTagAnchor_, 0.036f, 0.020f);
         } else if (isSuiTwin) {
@@ -1237,10 +1237,10 @@ private:
         }
 
         // ---- 4 Low Tucked Cushion Feet ----
-        Vec3 flNorm = isTT ? (Vec3{ 0.245f, 0.095f,  0.305f} + pose.footFL) : (Vec3{ 0.29f, 0.066f,  0.23f} + pose.footFL);
-        Vec3 frNorm = isTT ? (Vec3{-0.245f, 0.095f,  0.305f} + pose.footFR) : (Vec3{-0.29f, 0.066f,  0.23f} + pose.footFR);
-        Vec3 blNorm = isTT ? (Vec3{ 0.21f,  0.070f, -0.20f} + pose.footBL) : (Vec3{ 0.22f, 0.062f, -0.25f} + pose.footBL);
-        Vec3 brNorm = isTT ? (Vec3{-0.21f,  0.070f, -0.20f} + pose.footBR) : (Vec3{-0.22f, 0.062f, -0.25f} + pose.footBR);
+        Vec3 flNorm = isTT ? (Vec3{ 0.255f, 0.092f,  0.245f} + pose.footFL) : (Vec3{ 0.29f, 0.066f,  0.23f} + pose.footFL);
+        Vec3 frNorm = isTT ? (Vec3{-0.255f, 0.092f,  0.245f} + pose.footFR) : (Vec3{-0.29f, 0.066f,  0.23f} + pose.footFR);
+        Vec3 blNorm = isTT ? (Vec3{ 0.215f, 0.070f, -0.155f} + pose.footBL) : (Vec3{ 0.22f, 0.062f, -0.25f} + pose.footBL);
+        Vec3 brNorm = isTT ? (Vec3{-0.215f, 0.070f, -0.155f} + pose.footBR) : (Vec3{-0.22f, 0.062f, -0.25f} + pose.footBR);
 
         // Nian & Dusk LongStretch: widen & protrude front paws so they clearly read as stubby chest arms!
         Vec3 flLong = isDusk ? Vec3{ 0.32f, 1.00f, 0.47f} : (isNian ? Vec3{ 0.29f, 0.99f, 0.43f} : Vec3{ 0.22f, 1.09f, 0.46f});
@@ -1385,7 +1385,7 @@ private:
         partSphCam_[4] = toCam(footCenter);
         partSphRad_[4] = (footMaxR + 0.04f) * maxScale;
 
-        partSphCam_[5] = toCam(tailAnchor_ + tailBasis_.mul(isTT ? Vec3{0.0f, 0.0f, 0.20f} : (isSuiTwin ? Vec3{0.0f, 0.18f, -0.24f} : Vec3{0.0f, 0.14f, -0.22f})));
+        partSphCam_[5] = toCam(tailAnchor_ + tailBasis_.mul(isTT ? Vec3{0.0f, 0.0f, 0.22f} : (isSuiTwin ? Vec3{0.0f, 0.18f, -0.24f} : Vec3{0.0f, 0.14f, -0.22f})));
         partSphRad_[5] = (isTT ? 0.50f : (isSuiTwin ? 0.56f : 0.48f)) * maxScale;
 
         if (isDusk) {
@@ -1564,11 +1564,11 @@ private:
 
     F8 evalBody8(const V8& q) const {
         if (bean_ == BeanId::TangTang) {
-            // Extra-cute squishy mochi ball with soft lower-cheek puff fullness (+5.5% cheek widening)
-            F8 frontW = smoothstep8(-0.25f, 0.35f, q.z) * F8(1.0f - longAmt_);
-            F8 cheekPuff = F8(1.0f) + F8(0.055f) * smoothstep8(0.62f, 0.18f, q.y) * frontW;
+            // Thick plush round-disc cushion / pillow (有厚度的圆饼抱枕形，正面宽圆、前后明显偏扁但保留饱满厚度)
+            F8 frontW = smoothstep8(-0.20f, 0.25f, q.z) * F8(1.0f - longAmt_);
+            F8 cheekPuff = F8(1.0f) + F8(0.055f) * smoothstep8(0.60f, 0.16f, q.y) * frontW;
             V8 qs{q.x / cheekPuff, q.y, q.z};
-            Vec3 r{lerpf(0.560f, 0.510f, longAmt_), lerpf(0.505f, 0.79f, longAmt_), lerpf(0.520f, 0.485f, longAmt_)};
+            Vec3 r{lerpf(0.590f, 0.515f, longAmt_), lerpf(0.485f, 0.770f, longAmt_), lerpf(0.365f, 0.355f, longAmt_)};
             F8 d = sdEllipsoid8(qs - pHead_, r);
             if (longAmt_ < 0.95f) {
                 d = lerp8(smax8(d, F8(0.048f) - q.y, 0.12f), d, F8(longAmt_));
@@ -1620,7 +1620,7 @@ private:
     F8 evalTangTangEars8(const V8& q) const {
         F8 ex = abs8(q.x);
         F8 ey = q.y - F8(ttTop_.y);
-        F8 ez = q.z - F8(ttTop_.z + 0.040f);
+        F8 ez = q.z - F8(ttTop_.z + 0.022f);
 
         // Soft tapered plush cat ears seated snugly on TOP of the round head (never boxy from side view!)
         F8 dTri = sdTri2D8(ex, ey, 0.16f, 0.90f, 0.48f, 0.77f, 0.34f, 1.17f);
@@ -1653,11 +1653,12 @@ private:
     F8 evalTail8(const V8& q) const {
         V8 pt = mulT8(tailBasis_, q - tailAnchor_);
         if (bean_ == BeanId::TangTang) {
-            // Plump slightly flattened plush tail (pt.z = 0 at TIP -> pt.z ~ 0.40 at ROOT on lower rear curve)
-            F8 dTip  = sdEllipsoid8(pt - Vec3{0.0f, 0.000f, 0.060f}, {0.116f, 0.098f, 0.105f});
-            F8 dMid  = sdEllipsoid8(pt - Vec3{0.0f, 0.000f, 0.215f}, {0.122f, 0.090f, 0.140f});
-            F8 dRoot = sdEllipsoid8(pt - Vec3{0.0f, 0.005f, 0.355f}, {0.126f, 0.096f, 0.125f});
-            return smin8(smin8(dTip, dMid, 0.045f), dRoot, 0.050f);
+            // Separated plush tail with a pinched sewn neck root (matches loose-fabric separation in photos!)
+            // pt.z = 0 at TIP -> pt.z ~ 0.43 at sewn ROOT on lower rear curve
+            F8 dTip  = sdEllipsoid8(pt - Vec3{0.0f, 0.000f, 0.062f}, {0.112f, 0.095f, 0.102f});
+            F8 dMid  = sdEllipsoid8(pt - Vec3{0.0f, 0.002f, 0.225f}, {0.108f, 0.084f, 0.142f});
+            F8 dNeck = sdEllipsoid8(pt - Vec3{0.0f, 0.004f, 0.375f}, {0.074f, 0.064f, 0.092f});
+            return smin8(smin8(dTip, dMid, 0.042f), dNeck, 0.032f);
         }
         F8 dSweep = smin8(smin8(tailCap_[0].dist(pt), tailCap_[1].dist(pt), 0.055f), tailCap_[2].dist(pt), 0.040f);
         F8 d = smin8(sdEllipsoid8(pt - Vec3{0.0f, 0.03f, -0.13f}, {0.175f, 0.145f, 0.165f}), dSweep, 0.065f);
@@ -2113,7 +2114,7 @@ private:
             float aa = std::max(0.014f, aaWorld * 1.95f);
 
             // 1. FRONT FACE DECALS (enlarged uniform scale for maximum cuteness!)
-            if (qh.z > 0.14f && nLocal.z > 0.18f) {
+            if (qh.z > 0.08f && nLocal.z > 0.18f) {
                 float fx = qh.x / 0.445f;
                 float fy = qh.y / 0.370f;
                 if (pose_.expr == FaceExpr::Shock) {
@@ -2236,7 +2237,7 @@ private:
 
             // 2. SEAMLESS 360-DEGREE OUTFIT
             {
-                float relZ = q.z - 0.03f;
+                float relZ = q.z - 0.02f;
                 float ang = std::atan2(std::fabs(q.x), relZ);
                 float yLow = 0.085f;
                 float yHigh = 0.345f;
@@ -2829,12 +2830,12 @@ private:
                     Vec3 qTail{h.posLocal.x * invStXZ_, h.posLocal.y * invSqY_, h.posLocal.z * invStXZ_};
                     Vec3 pt = tailBasis_.mulT(qTail - tailAnchor_);
                     // Fluffy dark charcoal-teal pom-pom tip (~32% of tail length)
-                    float tip = 1.0f - smoothstep(0.118f, 0.148f, pt.z);
+                    float tip = 1.0f - smoothstep(0.115f, 0.145f, pt.z);
                     // 2 short, crisp, narrow dark horizontal stripes ONLY on the top surface (matching official plush photos!)
-                    float topMask = smoothstep(0.12f, 0.42f, h.normalLoc.y);
-                    float xMask   = 1.0f - smoothstep(0.056f, 0.078f, std::fabs(pt.x));
-                    float s1 = 1.0f - smoothstep(0.008f, 0.019f, std::fabs(pt.z - 0.215f));
-                    float s2 = 1.0f - smoothstep(0.008f, 0.019f, std::fabs(pt.z - 0.290f));
+                    float topMask = smoothstep(0.10f, 0.40f, h.normalLoc.y);
+                    float xMask   = 1.0f - smoothstep(0.054f, 0.074f, std::fabs(pt.x));
+                    float s1 = 1.0f - smoothstep(0.009f, 0.020f, std::fabs(pt.z - 0.218f));
+                    float s2 = 1.0f - smoothstep(0.009f, 0.020f, std::fabs(pt.z - 0.295f));
                     float stripes = std::max(s1, s2) * topMask * xMask;
                     float darkAmt = std::clamp(std::max(tip, stripes), 0.0f, 1.0f);
                     base = lerpColor(COL_TT_TAIL_WHITE, COL_TT_TAIL_DARK, darkAmt);
