@@ -1138,8 +1138,8 @@ private:
             // TangTang (山团团): cute squishy mochi ball plushie!
             pHead_    = lerp3(Vec3{0.0f, 0.505f, 0.03f}, Vec3{0.0f, 0.74f, 0.03f}, longAmt_);
             pMid_     = pHead_;
-            pRump_    = lerp3(Vec3{0.0f, 0.40f, -0.14f}, Vec3{0.0f, 0.42f, -0.08f}, longAmt_);
-            pTailTip_ = lerp3(Vec3{wag * 0.14f, 0.30f, -0.46f}, Vec3{wag * 0.14f, 0.32f, -0.44f}, longAmt_);
+            pRump_    = lerp3(Vec3{0.0f, 0.24f, -0.32f}, Vec3{0.0f, 0.28f, -0.30f}, longAmt_);
+            pTailTip_ = lerp3(Vec3{wag * 0.12f, 0.13f, -0.70f}, Vec3{wag * 0.12f, 0.17f, -0.68f}, longAmt_);
             ttTop_    = Vec3{0.0f, lerpf(0.0f, 0.46f, longAmt_), 0.0f};
         } else {
             pHead_    = lerp3(p0Norm, p0Long, longAmt_);
@@ -1364,7 +1364,10 @@ private:
             partSphRad_[2] = 0.28f * maxScale;
         }
 
-        if (isSuiTwin) {
+        if (isTT) {
+            partSphCam_[3] = toCam(Vec3{0.0f, 0.50f, 0.0f});
+            partSphRad_[3] = 0.0f;
+        } else if (isSuiTwin) {
             partSphCam_[3] = toCam(lerp3(Vec3{0.0f, 0.82f, -0.18f}, Vec3{0.0f, 0.92f, -0.34f}, longAmt_));
             partSphRad_[3] = lerpf(0.78f, 0.96f, longAmt_) * maxScale;
         } else {
@@ -1382,7 +1385,7 @@ private:
         partSphCam_[4] = toCam(footCenter);
         partSphRad_[4] = (footMaxR + 0.04f) * maxScale;
 
-        partSphCam_[5] = toCam(tailAnchor_ + tailBasis_.mul(isTT ? Vec3{0.0f, -0.04f, -0.28f} : (isSuiTwin ? Vec3{0.0f, 0.18f, -0.24f} : Vec3{0.0f, 0.14f, -0.22f})));
+        partSphCam_[5] = toCam(tailAnchor_ + tailBasis_.mul(isTT ? Vec3{0.0f, 0.0f, 0.20f} : (isSuiTwin ? Vec3{0.0f, 0.18f, -0.24f} : Vec3{0.0f, 0.14f, -0.22f})));
         partSphRad_[5] = (isTT ? 0.50f : (isSuiTwin ? 0.56f : 0.48f)) * maxScale;
 
         if (isDusk) {
@@ -1650,7 +1653,11 @@ private:
     F8 evalTail8(const V8& q) const {
         V8 pt = mulT8(tailBasis_, q - tailAnchor_);
         if (bean_ == BeanId::TangTang) {
-            return smin8(smin8(tailCap_[0].dist(pt), tailCap_[1].dist(pt), 0.050f), tailCap_[2].dist(pt), 0.040f);
+            // Plump slightly flattened plush tail (pt.z = 0 at TIP -> pt.z ~ 0.40 at ROOT on lower rear curve)
+            F8 dTip  = sdEllipsoid8(pt - Vec3{0.0f, 0.000f, 0.060f}, {0.116f, 0.098f, 0.105f});
+            F8 dMid  = sdEllipsoid8(pt - Vec3{0.0f, 0.000f, 0.215f}, {0.122f, 0.090f, 0.140f});
+            F8 dRoot = sdEllipsoid8(pt - Vec3{0.0f, 0.005f, 0.355f}, {0.126f, 0.096f, 0.125f});
+            return smin8(smin8(dTip, dMid, 0.045f), dRoot, 0.050f);
         }
         F8 dSweep = smin8(smin8(tailCap_[0].dist(pt), tailCap_[1].dist(pt), 0.055f), tailCap_[2].dist(pt), 0.040f);
         F8 d = smin8(sdEllipsoid8(pt - Vec3{0.0f, 0.03f, -0.13f}, {0.175f, 0.145f, 0.165f}), dSweep, 0.065f);
@@ -1710,6 +1717,7 @@ private:
                 }
                 break;
             case 3:
+                if (numSpikes_ <= 0) { d = F8(10.0f); break; }
                 d = min8(min8(spike_[0].dist(q), spike_[1].dist(q)), spike_[2].dist(q));
                 if (numSpikes_ > 3) d = min8(d, spike_[3].dist(q));
                 break;
@@ -2818,11 +2826,17 @@ private:
                 break;
             case MAT_TAIL:
                 if (isTT) {
-                    float tz = h.aux;
-                    float s1 = 1.0f - smoothstep(0.015f, 0.032f, std::fabs(tz - 0.145f));
-                    float s2 = 1.0f - smoothstep(0.015f, 0.032f, std::fabs(tz - 0.255f));
-                    float tip = smoothstep(0.35f, 0.39f, tz);
-                    float darkAmt = std::clamp(std::max({s1, s2, tip}), 0.0f, 1.0f);
+                    Vec3 qTail{h.posLocal.x * invStXZ_, h.posLocal.y * invSqY_, h.posLocal.z * invStXZ_};
+                    Vec3 pt = tailBasis_.mulT(qTail - tailAnchor_);
+                    // Fluffy dark charcoal-teal pom-pom tip (~32% of tail length)
+                    float tip = 1.0f - smoothstep(0.118f, 0.148f, pt.z);
+                    // 2 short, crisp, narrow dark horizontal stripes ONLY on the top surface (matching official plush photos!)
+                    float topMask = smoothstep(0.12f, 0.42f, h.normalLoc.y);
+                    float xMask   = 1.0f - smoothstep(0.056f, 0.078f, std::fabs(pt.x));
+                    float s1 = 1.0f - smoothstep(0.008f, 0.019f, std::fabs(pt.z - 0.215f));
+                    float s2 = 1.0f - smoothstep(0.008f, 0.019f, std::fabs(pt.z - 0.290f));
+                    float stripes = std::max(s1, s2) * topMask * xMask;
+                    float darkAmt = std::clamp(std::max(tip, stripes), 0.0f, 1.0f);
                     base = lerpColor(COL_TT_TAIL_WHITE, COL_TT_TAIL_DARK, darkAmt);
                     lit  = lerpColor(COL_TT_BIB_WHITE,  COL_TT_EAR_LIT,   darkAmt);
                     shad = lerpColor(COL_TT_FOOT_SHAD,  COL_TT_EAR_SHAD,  darkAmt);
