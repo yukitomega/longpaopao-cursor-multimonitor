@@ -1622,12 +1622,15 @@ private:
         F8 ey = q.y - F8(ttTop_.y);
         F8 ez = q.z - F8(ttTop_.z + 0.022f);
 
-        // Soft tapered plush cat ears seated snugly on TOP of the round head (never boxy from side view!)
-        F8 dTri = sdTri2D8(ex, ey, 0.16f, 0.90f, 0.48f, 0.77f, 0.34f, 1.17f);
+        // Refined 3-layer curved plush cat ears: gentle outward arch + rounded slightly upturned tip (matching image_4689c2.jpg)
+        F8 dTri = sdTri2D8(ex, ey, 0.155f, 0.89f, 0.495f, 0.76f, 0.365f, 1.165f);
         // Gentle concave swoop on inner slope
         F8 innerMask = clamp01((F8(0.32f) - ex) * F8(9.0f));
-        F8 midSlope = max8(F8(0.0f), F8(1.0f) - abs8(ey - F8(1.03f)) * F8(7.5f));
-        F8 d2D = dTri - F8(0.017f) + innerMask * midSlope * F8(0.012f);
+        F8 innerMid = max8(F8(0.0f), F8(1.0f) - abs8(ey - F8(1.02f)) * F8(7.5f));
+        // Subtle convex outward arch on outer ear wall so it curves gracefully like the plush photo
+        F8 outerMask = clamp01((ex - F8(0.38f)) * F8(8.5f));
+        F8 outerMid = max8(F8(0.0f), F8(1.0f) - abs8(ey - F8(0.95f)) * F8(5.5f));
+        F8 d2D = dTri - F8(0.018f) + innerMask * innerMid * F8(0.013f) - outerMask * outerMid * F8(0.016f);
 
         // Smooth taper from plump root (0.044) to thin soft tip (0.012) + gentle backward lean
         F8 h01 = clamp01((ey - F8(0.76f)) * F8(2.4f));
@@ -2115,18 +2118,17 @@ private:
 
             // 1. FRONT FACE DECALS (enlarged uniform scale for maximum cuteness!)
             if (qh.z > 0.08f && nLocal.z > 0.18f) {
-                float fx = qh.x / 0.445f;
-                float fy = qh.y / 0.370f;
+                float fx = qh.x / 0.425f;
+                float fy = qh.y / 0.350f;
                 if (pose_.expr == FaceExpr::Shock) {
                     fy *= lerpf(1.0f, 1.0f / std::max(invSqY_, 0.65f), 0.95f) * 0.90f;
                 }
                 float faceFade = smoothstep(0.18f, 0.36f, nLocal.z);
 
-                // Whisper-soft default rosy cheek blush (+ stronger when blushing)
-                {
-                    float blushAmt = std::max(0.15f, pose_.blush * 0.48f);
+                // Version B final: NO default cheek blush (only subtle tint when explicitly blushing in happy animation)
+                if (pose_.blush > 0.05f) {
                     Vec2 bq{(std::fabs(fx) - 0.60f) / 0.17f, (fy - (-0.23f)) / 0.095f};
-                    float ba = (1.0f - smoothstep(0.38f, 1.05f, length(bq))) * blushAmt * faceFade;
+                    float ba = (1.0f - smoothstep(0.42f, 1.05f, length(bq))) * pose_.blush * 0.25f * faceFade;
                     col = lerpColor(col, COL_TT_BLUSH, ba);
                 }
 
@@ -2179,9 +2181,10 @@ private:
                                 float irisA = (1.0f - smoothstep(-aa, aa, dIris)) * eyeA;
                                 col = lerpColor(col, COL_TT_BIB_WHITE, eyeA);
                                 col = lerpColor(col, COL_TT_EYE_BLUE, irisA);
-                                // Tiny bright glossy catchlight sparkle in upper-right iris for livelier cute expression!
-                                float dSpark = length(Vec2{ex - 0.072f, ey - 0.105f * open01}) - 0.044f;
-                                col = lerpColor(col, Color3::fromHex(0xFFFFFF), (1.0f - smoothstep(-aa * 0.6f, aa * 0.6f, dSpark)) * irisA);
+                                // Soft, subtle weakened catchlight highlight in upper-right iris (Version B final)
+                                float dSpark = length(Vec2{ex - 0.068f, ey - 0.098f * open01}) - 0.032f;
+                                float sparkA = (1.0f - smoothstep(-aa * 1.4f, aa * 1.6f, dSpark)) * irisA * 0.38f;
+                                col = lerpColor(col, Color3::fromHex(0xFFFFFF), sparkA);
                                 float dRim = std::fabs(dOuter) - 0.018f;
                                 col = lerpColor(col, COL_TT_EYE_PLUM, (1.0f - smoothstep(-aa, aa, dRim)) * faceFade);
                             } else {
@@ -2272,10 +2275,13 @@ private:
                         float dBtn = length(Vec2{(ang - 0.82f) * 0.50f, q.y - 0.275f}) - 0.036f;
                         col = lerpColor(col, COL_TT_SILVER, (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, dBtn)) * panelA);
                         float ta = (ang - 0.82f) * 0.50f;
-                        float dT1 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, { 0.000f, 0.125f}) - 0.014f;
-                        float dT2 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, {-0.025f, 0.135f}) - 0.009f;
-                        float dT3 = sdSeg2D({ta, q.y}, {0.0f, 0.240f}, { 0.025f, 0.135f}) - 0.009f;
-                        float tasA = (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, std::min({dT1, dT2, dT3}))) * panelA;
+                        // Multi-strand fluffy red hanging tassels echoing the ear rim fluff on both sides
+                        float dT1 = sdSeg2D({ta, q.y}, {0.0f, 0.242f}, { 0.000f, 0.118f}) - 0.011f;
+                        float dT2 = sdSeg2D({ta, q.y}, {-0.006f, 0.242f}, {-0.019f, 0.122f}) - 0.0085f;
+                        float dT3 = sdSeg2D({ta, q.y}, { 0.006f, 0.242f}, { 0.019f, 0.122f}) - 0.0085f;
+                        float dT4 = sdSeg2D({ta, q.y}, {-0.010f, 0.240f}, {-0.033f, 0.132f}) - 0.0070f;
+                        float dT5 = sdSeg2D({ta, q.y}, { 0.010f, 0.240f}, { 0.033f, 0.132f}) - 0.0070f;
+                        float tasA = (1.0f - smoothstep(-aa * 0.4f, aa * 0.4f, std::min({dT1, dT2, dT3, dT4, dT5}))) * panelA;
                         col = lerpColor(col, COL_TT_TASSEL_RED, tasA);
                     }
                 }
